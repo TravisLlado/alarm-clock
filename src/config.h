@@ -86,7 +86,8 @@ constexpr int32_t DEFAULT_PAUSE_MS {500};        // [pause]
 //                 the other (both sides briefly pressed) doesn't count.
 //   MAX_RING:     stop ringing after this many minutes of ringing in total,
 //                 e.g. if the sensor is down. 0 = never give up.
-//   SKIP_EMPTY:   if the bed reads empty when an alarm goes off, don't ring.
+//   SKIP_EMPTY:   if the bed reads empty when an alarm goes off, don't ring
+//                 yet; ring if someone gets in within AWAY seconds.
 //                 If the sensor can't be reached, the alarm rings anyway.
 constexpr int32_t DEFAULT_AWAY_S         {15 * MINUTE};  // s [away]
 constexpr int32_t DEFAULT_UP_CONFIRM_S   {1};            // s [up_confirm]

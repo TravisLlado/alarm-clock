@@ -91,6 +91,8 @@ static String formatDuration(int32_t s) {
 // ============================================================================
 //
 // IDLE -> RINGING when an alarm goes off (or `ring`).
+// IDLE -> AWAY instead if the bed reads empty then and skip_empty is on, so
+//   it still rings if someone gets in within `away` seconds.
 // RINGING -> AWAY once fewer people read in bed than `baseline` for
 //   up_confirm seconds. The sound stops.
 // AWAY -> RINGING if the bed is back to `baseline` people for back_confirm
@@ -188,12 +190,22 @@ static void startSession(const char* why) {
 
   int count;
   const bool known{readBed(count)};
+  const uint32_t now{millis()};
+
+  // Bed empty at alarm time: don't ring yet, but wait the same as if they'd
+  // just gotten up. If someone gets in within `away`, it rings from the
+  // start of the ramp. The baseline is set by the first occupied reading.
   if (known && count == 0 && Settings::get(Settings::SKIP_EMPTY)) {
-    out("%s -- bed is empty, not ringing.\n", why);
+    s = Session{};
+    s.state       = State::AWAY;
+    s.lastCount   = 0;
+    s.awayStartMs = now;
+    s.lastPollMs  = now;
+    out("%s -- bed is empty, not ringing. Rings if someone gets in within %s.\n", why,
+        formatDuration(Settings::get(Settings::AWAY_S)).c_str());
     return;
   }
 
-  const uint32_t now{millis()};
   s = Session{};
   s.state          = State::RINGING;
   s.baseline       = known ? count : 0;
