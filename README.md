@@ -1,6 +1,6 @@
 # Alarm Clock
 
-An alarm clock that turns itself off when you get out of bed. An ESP32-C3 SuperMini plays beeps through a MAX98357A I2S amplifier and one speaker. It reads bed occupancy from the [bed occupancy sensor](https://github.com/TravisLlado/bed-occupancy) at `http://bedoccupancy.local/state`.
+An alarm clock that turns itself off when you get out of bed. An ESP32-C3 SuperMini plays beeps or looping nature sounds through a MAX98357A I2S amplifier and one speaker. It reads bed occupancy from the [bed occupancy sensor](https://github.com/TravisLlado/bed-occupancy) at `http://bedoccupancy.local/state`.
 
 ## Wiring
 
@@ -20,7 +20,7 @@ The onboard LED (GPIO8) stays on while the alarm rings and blinks while it waits
 ## How an alarm goes
 
 1. At the alarm time it reads the bed. If the bed reads empty, it doesn't ring yet (`skip_empty`). It waits as if you'd just gotten up (step 4), so if someone gets in within `away` it rings, starting from the bottom of the ramp. If the sensor can't be reached, it rings anyway.
-2. It plays bursts of beeps. The volume ramps from `start_volume` to `max_volume` over `ramp` seconds (by default 0 → 100 over 180 s), then holds.
+2. It plays the alarm sound: bursts of beeps, or a looping clip such as birdsong (see [Sounds](#sounds)). The volume ramps from `start_volume` to `max_volume` over `ramp` seconds (by default 0 → 100 over 180 s), then holds.
 3. **It counts people (occupied sides), not which side they're on.** When the count drops below the count at the start for `up_confirm` seconds (1 s, so two readings in a row), it goes quiet. One person getting up is enough.
 4. For the next `away` seconds (15 min), if the count gets back to where it started for `back_confirm` seconds (15 s), it rings again. The ramp picks up where it left off. After 15 minutes without that, it's done.
 
@@ -42,7 +42,8 @@ Open **http://alarmclock.local/** (or the IP printed at boot) for the [WebConsol
 | `alarm del <n>` | Remove an added alarm |
 | `alarm on <n>` / `alarm off <n>` | Turn an alarm on or off |
 | `settings` | List the adjustable settings. `*` marks ones changed from the default |
-| `set <name> <value>` | Change a setting, e.g. `set ramp 90`, `set wave square` |
+| `set <name> <value>` | Change a setting, e.g. `set ramp 90`, `set sound birds` |
+| `sounds` | List the alarm sounds and which one is selected |
 | `defaults` | Put every setting back to its `config.h` default |
 | `ring` | Start an alarm now, with the full ramp and bed logic |
 | `test [volume] [seconds]` | Play the sound at a fixed volume (default `max_volume`, 3 s) |
@@ -59,17 +60,42 @@ A status line prints every minute while idle and every 5 s while an alarm is goi
 | `start_volume` | 0 % | Volume when an alarm starts |
 | `max_volume` | 100 % | Volume at the end of the ramp |
 | `ramp` | 180 s | Time from start to max volume |
-| `wave` | sine | `sine` or `square` |
-| `freq` | 1000 Hz | Beep pitch |
-| `beep` | 100 ms | Length of each beep |
-| `gap` | 100 ms | Silence between beeps in a burst |
-| `beeps` | 4 | Beeps per burst |
-| `pause` | 500 ms | Silence after each burst |
+| `sound` | sine | `sine` or `square` beeps, or a clip: `birds`, `brook`, `forest`, or any WAV you add |
+| `freq` | 1000 Hz | Beep pitch (tones only) |
+| `beep` | 100 ms | Length of each beep (tones only) |
+| `gap` | 100 ms | Silence between beeps in a burst (tones only) |
+| `beeps` | 4 | Beeps per burst (tones only) |
+| `pause` | 500 ms | Silence after each burst (tones only) |
 | `away` | 900 s | After getting up, it rings again if you're back in bed within this |
 | `up_confirm` | 1 s | Fewer in bed for this long counts as getting up |
 | `back_confirm` | 15 s | Back in bed for this long and it rings again |
 | `max_ring` | 30 min | Give up after this much ringing in total (0 = never) |
 | `skip_empty` | on | If the bed is empty at alarm time, wait up to `away` for someone to get in before ringing |
+
+## Sounds
+
+`sine` and `square` are generated tones, played as bursts of beeps shaped by `freq`, `beep`, `gap`, `beeps` and `pause`. Every other sound is a clip compiled into the firmware from a WAV file in `sounds/`. A clip loops continuously for as long as the alarm rings, and the beep settings don't apply to it.
+
+| Clip | Length | What it is |
+|---|---|---|
+| `birds` | 12 s | Four birds at different distances (chirps, a trill, a whistle, a warble) over a faint breeze |
+| `brook` | 8 s | Running water: a broadband rush plus a scatter of bubbles |
+| `forest` | 12 s | A brook with birds over it |
+
+`tools/make_sounds.py` synthesizes all three from scratch, with no samples, so there's nothing to license. They're built to loop without a seam. The script uses fixed seeds, so re-running it gives the same files. Change a seed for a different take. Preview a clip on a Mac with `afplay sounds/birds.wav`.
+
+### Adding your own
+
+Drop a WAV into `sounds/` and rebuild. `sounds/rain.wav` becomes `set sound rain`. Names can use a–z, 0–9, `_` and `-`. Delete a file to remove its sound. If the selected sound is removed, the setting falls back to `DEFAULT_SOUND` in `config.h`.
+
+`tools/embed_sounds.py` runs before every build. It regenerates `src/generated/clips.cpp` (not committed) only when a WAV has changed. It accepts any sample rate, any channel count, and 8/16/24/32-bit PCM or 32-bit float. Each file is:
+
+- mixed down to mono
+- resampled to the firmware's 16 kHz, so anything above 8 kHz is lost
+- given a 20 ms crossfade from its end into its start, so the loop doesn't click
+- normalized to full scale. `volume` sets the level from there
+
+Each second of audio costs 32 KB of flash. The firmware uses a single 3 MB app partition (`huge_app.csv`, no OTA slot), and about 1 MB of it is free for more clips. A clip that loops naturally works best: steady ambience, or a recording that starts and ends in quiet.
 
 ## Alarms in config.h
 
@@ -100,3 +126,5 @@ Wi-Fi credentials come from the shared `credentials.h`, found through the `CREDE
 pio run -t upload
 pio device monitor
 ```
+
+The partition table is `huge_app.csv`: one 3 MB app slot and no OTA. NVS sits at the same offset as in the default table, so settings and alarms survive the switch. An earlier saved `wave` setting carries over to `sound`.

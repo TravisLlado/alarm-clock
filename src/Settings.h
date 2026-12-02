@@ -16,7 +16,7 @@ namespace Settings {
     START_VOLUME,
     MAX_VOLUME,
     RAMP_S,
-    WAVEFORM,
+    SOUND,
     FREQ_HZ,
     BEEP_MS,
     GAP_MS,
@@ -45,7 +45,7 @@ namespace Settings {
   // Restore every default and clear the saved values
   void restoreDefaults();
 
-  // For listing: console name, current value as text ("880 Hz", "sine",
+  // For listing: console name, current value as text ("880 Hz", "birds",
   // "on"), and a one-line description
   const char* name(Id id);
   String      valueText(Id id);

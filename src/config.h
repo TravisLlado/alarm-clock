@@ -67,10 +67,11 @@ constexpr int32_t DEFAULT_START_VOLUME {0};    // % [start_volume]
 constexpr int32_t DEFAULT_MAX_VOLUME   {100};  // % [max_volume]
 constexpr int32_t DEFAULT_RAMP_S       {3 * MINUTE};  // s [ramp]
 
-// Sound: bursts of BEEPS beeps, each BEEP ms long with GAP ms between them,
-// then PAUSE ms of silence before the next burst.
-enum Waveform : uint8_t { WAVE_SINE, WAVE_SQUARE };
-constexpr int32_t DEFAULT_WAVEFORM {WAVE_SINE};  // [wave] sine or square
+// Sound: "sine" or "square" tones, or a looping clip named after one of the
+// WAVs in sounds/ ("birds", "brook", "forest", ...; see README). Tones play
+// as bursts of BEEPS beeps, each BEEP ms long with GAP ms between them, then
+// PAUSE ms of silence before the next burst. Clips ignore the beep settings.
+constexpr const char* DEFAULT_SOUND {"sine"};  // [sound]
 constexpr int32_t DEFAULT_FREQ_HZ  {1000};       // [freq]
 constexpr int32_t DEFAULT_BEEP_MS  {100};        // [beep]
 constexpr int32_t DEFAULT_GAP_MS   {100};        // [gap]

@@ -3,10 +3,14 @@
 #include <Preferences.h>
 
 #include "config.h"
+#include "Sounds.h"
 
 namespace {
 
-enum class Kind : uint8_t { NUMBER, WAVE, ONOFF };
+// SOUND values are Sounds:: indexes, saved to flash by name (a clip's index
+// moves when WAVs are added or removed). Its default and range come from
+// Sounds at run time, not from the table.
+enum class Kind : uint8_t { NUMBER, SOUND, ONOFF };
 
 struct Def {
   const char* name;  // console name, also the NVS key (15 chars max)
@@ -23,12 +27,12 @@ const Def DEFS[] = {
   {"start_volume", Kind::NUMBER, DEFAULT_START_VOLUME,   0,   100,   "%",   "volume when an alarm starts"},
   {"max_volume",   Kind::NUMBER, DEFAULT_MAX_VOLUME,     0,   100,   "%",   "volume at the end of the ramp"},
   {"ramp",         Kind::NUMBER, DEFAULT_RAMP_S,         0,   3600,  "s",   "time to ramp from start to max volume"},
-  {"wave",         Kind::WAVE,   DEFAULT_WAVEFORM,       0,   1,     "",    "sine or square"},
-  {"freq",         Kind::NUMBER, DEFAULT_FREQ_HZ,        100, 6000,  "Hz",  "beep pitch"},
-  {"beep",         Kind::NUMBER, DEFAULT_BEEP_MS,        10,  5000,  "ms",  "length of each beep"},
-  {"gap",          Kind::NUMBER, DEFAULT_GAP_MS,         0,   5000,  "ms",  "silence between beeps in a burst"},
-  {"beeps",        Kind::NUMBER, DEFAULT_BEEPS,          1,   20,    "",    "beeps per burst"},
-  {"pause",        Kind::NUMBER, DEFAULT_PAUSE_MS,       0,   10000, "ms",  "silence after each burst"},
+  {"sound",        Kind::SOUND,  0,                      0,   0,     "",    "tone or looping clip, see 'sounds'"},
+  {"freq",         Kind::NUMBER, DEFAULT_FREQ_HZ,        100, 6000,  "Hz",  "beep pitch (tones)"},
+  {"beep",         Kind::NUMBER, DEFAULT_BEEP_MS,        10,  5000,  "ms",  "length of each beep (tones)"},
+  {"gap",          Kind::NUMBER, DEFAULT_GAP_MS,         0,   5000,  "ms",  "silence between beeps in a burst (tones)"},
+  {"beeps",        Kind::NUMBER, DEFAULT_BEEPS,          1,   20,    "",    "beeps per burst (tones)"},
+  {"pause",        Kind::NUMBER, DEFAULT_PAUSE_MS,       0,   10000, "ms",  "silence after each burst (tones)"},
   {"away",         Kind::NUMBER, DEFAULT_AWAY_S,         0,   7200,  "s",   "after getting up, rings again if back in bed within this"},
   {"up_confirm",   Kind::NUMBER, DEFAULT_UP_CONFIRM_S,   0,   120,   "s",   "fewer in bed this long = got up"},
   {"back_confirm", Kind::NUMBER, DEFAULT_BACK_CONFIRM_S, 0,   300,   "s",   "back in bed this long = rings again"},
@@ -41,11 +45,37 @@ static_assert(sizeof(DEFS) / sizeof(DEFS[0]) == Settings::COUNT,
 int32_t     s_values[Settings::COUNT];
 Preferences s_prefs;
 
+// NVS key the sound was saved under before clips existed (0 sine, 1 square)
+constexpr const char* OLD_WAVE_KEY {"wave"};
+
+int32_t defaultValue(size_t i) {
+  if (DEFS[i].kind != Kind::SOUND) return DEFS[i].def;
+  uint8_t s;
+  return Sounds::find(DEFAULT_SOUND, s) ? s : Sounds::SINE;
+}
+
+int32_t loadValue(size_t i) {
+  const Def& d{DEFS[i]};
+  if (d.kind == Kind::SOUND) {
+    uint8_t s;
+    if (s_prefs.isKey(d.name)) {
+      return Sounds::find(s_prefs.getString(d.name).c_str(), s) ? s : defaultValue(i);
+    }
+    if (s_prefs.isKey(OLD_WAVE_KEY)) {
+      return s_prefs.getInt(OLD_WAVE_KEY) == 1 ? Sounds::SQUARE : Sounds::SINE;
+    }
+    return defaultValue(i);
+  }
+  const int32_t v{s_prefs.getInt(d.name, d.def)};
+  return (v < d.min || v > d.max) ? d.def : v;  // guard against a corrupt value
+}
+
 bool parseValue(const Def& d, const char* text, int32_t& out) {
-  if (d.kind == Kind::WAVE) {
-    if (strcmp(text, "sine") == 0)   { out = WAVE_SINE;   return true; }
-    if (strcmp(text, "square") == 0) { out = WAVE_SQUARE; return true; }
-    return false;
+  if (d.kind == Kind::SOUND) {
+    uint8_t s;
+    if (!Sounds::find(text, s)) return false;
+    out = s;
+    return true;
   }
   if (d.kind == Kind::ONOFF) {
     if (strcmp(text, "on") == 0  || strcmp(text, "1") == 0) { out = 1; return true; }
@@ -65,12 +95,7 @@ namespace Settings {
 
 void begin() {
   s_prefs.begin(SETTINGS_NAMESPACE, true);
-  for (size_t i{0}; i < COUNT; i++) {
-    const Def& d{DEFS[i]};
-    int32_t v{s_prefs.getInt(d.name, d.def)};
-    if (v < d.min || v > d.max) v = d.def;  // guard against a corrupt value
-    s_values[i] = v;
-  }
+  for (size_t i{0}; i < COUNT; i++) s_values[i] = loadValue(i);
   s_prefs.end();
 }
 
@@ -93,8 +118,8 @@ bool set(const char* name, const char* value, String& err) {
     const Def& d{DEFS[i]};
     int32_t v;
     if (!parseValue(d, value, v)) {
-      if (d.kind == Kind::WAVE) {
-        err = "Use sine or square.";
+      if (d.kind == Kind::SOUND) {
+        err = "Use one of: " + Sounds::list() + ".";
       } else if (d.kind == Kind::ONOFF) {
         err = "Use on or off.";
       } else {
@@ -104,7 +129,12 @@ bool set(const char* name, const char* value, String& err) {
     }
     s_values[i] = v;
     s_prefs.begin(SETTINGS_NAMESPACE, false);
-    s_prefs.putInt(d.name, v);
+    if (d.kind == Kind::SOUND) {
+      s_prefs.putString(d.name, Sounds::name((uint8_t)v));
+      s_prefs.remove(OLD_WAVE_KEY);
+    } else {
+      s_prefs.putInt(d.name, v);
+    }
     s_prefs.end();
     return true;
   }
@@ -113,7 +143,7 @@ bool set(const char* name, const char* value, String& err) {
 }
 
 void restoreDefaults() {
-  for (size_t i{0}; i < COUNT; i++) s_values[i] = DEFS[i].def;
+  for (size_t i{0}; i < COUNT; i++) s_values[i] = defaultValue(i);
   s_prefs.begin(SETTINGS_NAMESPACE, false);
   s_prefs.clear();
   s_prefs.end();
@@ -121,12 +151,12 @@ void restoreDefaults() {
 
 const char* name(Id id) { return DEFS[id].name; }
 const char* help(Id id) { return DEFS[id].help; }
-bool isDefault(Id id) { return s_values[id] == DEFS[id].def; }
+bool isDefault(Id id) { return s_values[id] == defaultValue(id); }
 
 String valueText(Id id) {
   const Def& d{DEFS[id]};
   const int32_t v{s_values[id]};
-  if (d.kind == Kind::WAVE)  return v == WAVE_SQUARE ? "square" : "sine";
+  if (d.kind == Kind::SOUND) return Sounds::name((uint8_t)v);
   if (d.kind == Kind::ONOFF) return v ? "on" : "off";
   String s{v};
   if (d.unit[0]) {

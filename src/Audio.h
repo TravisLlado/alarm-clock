@@ -1,6 +1,7 @@
 #pragma once
 
-// Audio - beep patterns on an I2S amplifier (MAX98357A)
+// Audio - beep patterns, or looping sound clips, on an I2S amplifier
+// (MAX98357A)
 //
 // A dedicated FreeRTOS task generates the samples and feeds the I2S DMA, so
 // the sound never stutters while the main loop is blocked (e.g. waiting on an
@@ -11,11 +12,14 @@
 
 #include <Arduino.h>
 #include "config.h"
+#include "Sounds.h"
 
 namespace Audio {
 
+  // A tone sound (sine/square) plays as bursts of beeps. A clip sound loops
+  // continuously and ignores the beep fields.
   struct Pattern {
-    Waveform wave;
+    uint8_t  sound;    // Sounds:: index
     uint16_t freqHz;
     uint16_t beepMs;   // each beep
     uint16_t gapMs;    // between beeps in a burst
@@ -23,7 +27,7 @@ namespace Audio {
     uint16_t pauseMs;  // silence after each burst
 
     bool operator==(const Pattern& o) const {
-      return wave == o.wave && freqHz == o.freqHz && beepMs == o.beepMs &&
+      return sound == o.sound && freqHz == o.freqHz && beepMs == o.beepMs &&
              gapMs == o.gapMs && beeps == o.beeps && pauseMs == o.pauseMs;
     }
     bool operator!=(const Pattern& o) const { return !(*this == o); }

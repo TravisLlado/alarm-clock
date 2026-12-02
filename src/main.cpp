@@ -1,7 +1,7 @@
 /*
  * Alarm Clock - ESP32-C3 SuperMini + MAX98357A I2S amplifier
  *
- * Plays beep patterns at scheduled times, starting quiet and ramping up. The
+ * Plays beep patterns or looping nature sounds at scheduled times, starting quiet and ramping up. The
  * alarm goes quiet when someone gets out of bed (read from the bed-occupancy
  * sensor over HTTP), and rings again if the bed fills back up within the
  * `away` time (15 min by default).
@@ -32,6 +32,7 @@
 #include "Alarms.h"
 #include "Audio.h"
 #include "Settings.h"
+#include "Sounds.h"
 #include "WebInfo.h"
 
 // HTTP server on configured port (URL: http://<MDNS_HOSTNAME>.local/)
@@ -139,7 +140,7 @@ static const char* stateName(State s) {
 
 static Audio::Pattern currentPattern() {
   Audio::Pattern p;
-  p.wave    = (Waveform)Settings::get(Settings::WAVEFORM);
+  p.sound   = (uint8_t)Settings::get(Settings::SOUND);
   p.freqHz  = (uint16_t)Settings::get(Settings::FREQ_HZ);
   p.beepMs  = (uint16_t)Settings::get(Settings::BEEP_MS);
   p.gapMs   = (uint16_t)Settings::get(Settings::GAP_MS);
@@ -436,6 +437,18 @@ static void printSettings() {
   out("  (* = changed from config.h default)\n");
 }
 
+static void printSounds() {
+  const uint8_t current{(uint8_t)Settings::get(Settings::SOUND)};
+  for (size_t i{0}; i < Sounds::count(); i++) {
+    const uint8_t s{(uint8_t)i};
+    const Sounds::Clip* c{Sounds::clip(s)};
+    String what{c ? String("clip, ") + String(c->length / (float)AUDIO_SAMPLE_RATE, 1) + " s"
+                  : String("tone, beep settings apply")};
+    out("  %-12s %s%s\n", Sounds::name(s), what.c_str(), s == current ? "  <- current" : "");
+  }
+  out("  Pick one with 'set sound <name>'.\n");
+}
+
 static void printHelp() {
   out("Commands:\n");
   out("  status                         time, alarm state, next alarm\n");
@@ -446,6 +459,7 @@ static void printHelp() {
   out("  alarm on|off <n>               turn an alarm on or off\n");
   out("  settings                       list volume, sound and bed settings\n");
   out("  set <name> <value>             change a setting (saved), e.g. set ramp 90\n");
+  out("  sounds                         list the alarm sounds (set sound <name>)\n");
   out("  defaults                       restore every setting to its config.h default\n");
   out("  ring                           start an alarm now\n");
   out("  test [volume] [seconds]        play the sound at a fixed volume\n");
@@ -570,6 +584,8 @@ static void handleCommand(char* line) {
     cmdAlarm(tok, count);
   } else if (strcmp(cmd, "settings") == 0) {
     printSettings();
+  } else if (strcmp(cmd, "sounds") == 0) {
+    printSounds();
   } else if (strcmp(cmd, "set") == 0) {
     if (count != 3) {
       out("Usage: set <name> <value>. Type 'settings' for names.\n");

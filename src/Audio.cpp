@@ -33,7 +33,9 @@ bool               s_playing {false};
 
 // A pattern converted to sample counts
 struct Timing {
-  Waveform wave;
+  uint8_t  sound;
+  const int16_t* clip;  // looping clip, or nullptr for a tone
+  uint32_t clipLen;
   uint32_t phaseInc;  // per sample, 2^32 = one cycle
   uint32_t beep;
   uint32_t slot;      // beep + gap
@@ -45,7 +47,12 @@ uint32_t msToSamples(uint32_t ms) { return ms * AUDIO_SAMPLE_RATE / 1000; }
 
 Timing toTiming(const Audio::Pattern& p) {
   Timing t {};
-  t.wave     = p.wave;
+  t.sound    = p.sound;
+  if (const Sounds::Clip* c{Sounds::clip(p.sound)}) {
+    t.clip    = c->data;
+    t.clipLen = c->length;
+    return t;
+  }
   t.phaseInc = (uint32_t)(((uint64_t)p.freqHz << 32) / AUDIO_SAMPLE_RATE);
   t.beep     = msToSamples(p.beepMs);
   t.slot     = t.beep + msToSamples(p.gapMs);
@@ -67,7 +74,7 @@ int32_t envelope(const Timing& t, uint32_t pos) {
 }
 
 int32_t oscillator(const Timing& t, uint32_t phase) {
-  if (t.wave == WAVE_SQUARE) return (phase & 0x80000000U) ? FULL_SCALE : -FULL_SCALE;
+  if (t.sound == Sounds::SQUARE) return (phase & 0x80000000U) ? FULL_SCALE : -FULL_SCALE;
   return s_sine[phase >> (32 - SINE_BITS)];
 }
 
@@ -100,9 +107,10 @@ void audioTask(void*) {
 
     portENTER_CRITICAL(&s_mux);
     if (s_patternChanged) {
+      const uint8_t oldSound{timing.sound};
       timing = toTiming(s_pattern);
       s_patternChanged = false;
-      if (pos >= timing.period) pos = 0;
+      if (timing.sound != oldSound || pos >= timing.period) pos = 0;
     }
     portEXIT_CRITICAL(&s_mux);
 
@@ -110,7 +118,10 @@ void audioTask(void*) {
     for (size_t i{0}; i < AUDIO_CHUNK_FRAMES; i++) {
       gain += (target - gain) >> GAIN_SMOOTH_SHIFT;
       int32_t v{0};
-      if (timing.period > 0) {
+      if (timing.clip) {
+        v = (timing.clip[pos] * gain) >> 15;
+        if (++pos >= timing.clipLen) pos = 0;
+      } else if (timing.period > 0) {
         v = (oscillator(timing, phase) * envelope(timing, pos)) >> 15;
         v = (v * gain) >> 15;
         if (++pos >= timing.period) pos = 0;
