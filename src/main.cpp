@@ -403,6 +403,16 @@ static void printStatusLine() {
     const int32_t left{Settings::get(Settings::AWAY_S) - (int32_t)((now - s.awayStartMs) / 1000)};
     msg += " (" + formatDuration(left) + " left)";
   }
+  // Whether there's a current bed reading: the session's latest poll while
+  // an alarm is going, otherwise one read now
+  bool bedRead;
+  if (s.state == State::IDLE) {
+    int count;
+    bedRead = readBed(count);
+  } else {
+    bedRead = s.lastCount >= 0;
+  }
+  msg += bedRead ? " | bed read: yes" : " | bed read: NO";
   if (s.state != State::IDLE) {
     msg += " | bed ";
     msg += s.lastCount < 0 ? String("?") : String(s.lastCount);
