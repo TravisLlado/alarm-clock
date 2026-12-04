@@ -114,14 +114,21 @@ static bool jsonInt64(const String& body, const char* key, int64_t& out) {
   return true;
 }
 
-bool fetchBedState(const char* url, uint32_t timeoutMs, BedState& out) {
+bool fetchBedState(const char* url, uint32_t timeoutMs, BedState& out, String& err) {
   HTTPClient http;
   http.setConnectTimeout(timeoutMs);
   http.setTimeout(timeoutMs);
-  if (!http.begin(url)) return false;
+  if (!http.begin(url)) {
+    err = "bad URL";
+    return false;
+  }
 
   const int code{http.GET()};
-  if (code != 200) { http.end(); return false; }
+  if (code != 200) {
+    err = code < 0 ? HTTPClient::errorToString(code) : String("HTTP ") + code;
+    http.end();
+    return false;
+  }
 
   String body{http.getString()};
   http.end();
@@ -130,6 +137,7 @@ bool fetchBedState(const char* url, uint32_t timeoutMs, BedState& out) {
   BedState s;
   if (!jsonBool(body, "left", left) || !jsonBool(body, "right", right) ||
       !jsonInt64(body, "time", s.time)) {
+    err = "bad reply: " + body.substring(0, 24);
     return false;
   }
   s.count = (uint8_t)left + (uint8_t)right;

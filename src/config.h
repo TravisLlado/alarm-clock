@@ -206,6 +206,11 @@ constexpr int32_t TEST_MAX_SECONDS     {60};
 // Preferences (NVS) namespaces
 constexpr const char* SETTINGS_NAMESPACE {"alarmset"};
 constexpr const char* ALARMS_NAMESPACE   {"alarms"};
+constexpr const char* ALARMLOG_NAMESPACE {"alarmlog"};
+
+// The alarm debug record (`debug`) is saved to flash at most this often
+// while an alarm is going, so a crash loses at most this much of it
+constexpr uint32_t LOG_SAVE_INTERVAL_MS {5000};
 
 // Program /////////////////////////////////////////////////////////////////////
 

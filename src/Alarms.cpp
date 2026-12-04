@@ -162,7 +162,9 @@ bool setEnabled(size_t index, bool enabled, String& err) {
   return true;
 }
 
-bool takeDue(const struct tm& lt, time_t when, size_t& first, bool& skipped) {
+bool takeDue(const struct tm& lt, time_t when, size_t& first, bool& skipped,
+             String& detail) {
+  detail = "";
   // A skip whose time has passed without an alarm (turned off since, or the
   // clock jumped) is stale
   if (s_skipAt != 0 && when > s_skipAt) {
@@ -173,11 +175,22 @@ bool takeDue(const struct tm& lt, time_t when, size_t& first, bool& skipped) {
   bool changed{false};
   for (size_t i{0}; i < s_count; i++) {
     Alarm& a{s_alarms[i]};
-    if (!a.enabled || a.hour != lt.tm_hour || a.minute != lt.tm_min ||
-        !dayMatches(a.days, lt.tm_wday)) {
+    if (a.hour != lt.tm_hour || a.minute != lt.tm_min) continue;
+    const String name{String(i + 1) + " (" + describe(i) + "): "};
+    if (!a.enabled) {
+      detail += name + "off\n";
       continue;
     }
-    if (s_lastFired[i] != 0 && when - s_lastFired[i] < ALARM_REFIRE_GUARD) continue;
+    if (!dayMatches(a.days, lt.tm_wday)) {
+      detail += name + "not set for today\n";
+      continue;
+    }
+    if (s_lastFired[i] != 0 && when - s_lastFired[i] < ALARM_REFIRE_GUARD) {
+      detail += name + "fired " + String((long)(when - s_lastFired[i]) / 60) +
+                " min ago, refire guard\n";
+      continue;
+    }
+    detail += name + (when == s_skipAt ? "due, but skipped\n" : "due\n");
     s_lastFired[i] = when;
     if (a.days == ONCE) {
       a.enabled = false;
@@ -197,9 +210,9 @@ bool takeDue(const struct tm& lt, time_t when, size_t& first, bool& skipped) {
   return any;
 }
 
-bool next(time_t now, time_t& when, size_t& index) {
+bool next(time_t now, time_t& when, size_t& index, bool includeSkipped) {
   if (!nextAny(now, when, index)) return false;
-  if (when != s_skipAt) return true;
+  if (includeSkipped || when != s_skipAt) return true;
   return nextAny(s_skipAt, when, index);
 }
 

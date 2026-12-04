@@ -43,6 +43,8 @@ Open **http://alarmclock.local/** (or the IP printed at boot) for the [WebConsol
 | `alarm on <n>` / `alarm off <n>` | Turn an alarm on or off |
 | `skip` | Skip the next alarm only. Whatever would go off then stays quiet, and the schedule carries on as usual after it |
 | `unskip` | Undo `skip` |
+| `debug` | What happened with the last alarm, and why (see [Debug record](#debug-record)) |
+| `debug next` | The record so far for the upcoming alarm |
 | `settings` | List the adjustable settings. `*` marks ones changed from the default |
 | `set <name> <value>` | Change a setting, e.g. `set ramp 90`, `set sound birds` |
 | `sounds` | List the alarm sounds and which one is selected |
@@ -75,6 +77,20 @@ A status line prints every minute while idle and every 5 s while an alarm is goi
 | `back_confirm` | 15 s | Back in bed for this long and it rings again |
 | `max_ring` | 30 min | Give up after this much ringing in total (0 = never) |
 | `skip_empty` | on | If the bed is empty at alarm time, wait up to `away` for someone to get in before ringing |
+
+### Debug record
+
+The clock keeps a record of the next scheduled alarm from the moment it becomes the next one until it's over. When that alarm is over, its record becomes the "last alarm" record and a new record starts. `debug` prints the last one. It's never printed otherwise. A record holds up to 40 timestamped entries:
+
+- schedule changes before the alarm (`alarm on/off/add/del`, `skip`, `set ...`) and every other console command that changes state
+- reboots, with the reset reason (power on, crash, watchdog, brownout, ...) and when the loop was last running before the reboot. A reboot after the alarm's minute shows as `MISSED`
+- Wi-Fi drops, the daily NTP sync and how far it moved the clock, and minutes the clock skipped over
+- at the alarm's minute: how late it was checked, and for each alarm set for that time whether it was due, turned off, not set for today, skipped, or blocked by the refire guard
+- the settings in force, the bed reading at alarm time (or why there wasn't one), and the decision: ring, or wait because the bed was empty
+- every change in the bed count, bed-sensor outages, the baseline, each "got up" or "back in bed" decision and each one that didn't last long enough, the volume at each point, and when the ramp reached full volume
+- the outcome: how long it rang, the loudest it got, and why it ended (`NEVER RANG`, `MISSED`, `SKIPPED`, `INTERRUPTED`, ...)
+
+Both records are saved to flash, so they survive reboots and power loss. While an alarm is going, saves happen at most every 5 s, so a crash loses only the last few seconds. Once a record is full, each new entry replaces the last one, so the record keeps the most recent entry. `boot +N s` marks entries from before the clock was set.
 
 ## Sounds
 

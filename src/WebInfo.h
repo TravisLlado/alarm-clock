@@ -11,8 +11,9 @@ namespace WebInfo {
   };
 
   // GET the sensor's /state JSON. Returns false on any network/HTTP error,
-  // a malformed body, or a null `time` (sensor clock not yet set).
-  bool fetchBedState(const char* url, uint32_t timeoutMs, BedState& out);
+  // a malformed body, or a null `time` (sensor clock not yet set), with the
+  // reason in `err`.
+  bool fetchBedState(const char* url, uint32_t timeoutMs, BedState& out, String& err);
 
   // Fetch approximate location and IANA timezone name (e.g.
   // "America/Los_Angeles") from the device's public IP (ip-api.com).

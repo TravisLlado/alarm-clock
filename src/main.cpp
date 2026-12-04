@@ -29,6 +29,7 @@
 #include <time.h>
 #include "config.h"
 #include "credentials.h"
+#include "AlarmLog.h"
 #include "Alarms.h"
 #include "Audio.h"
 #include "Settings.h"
@@ -73,6 +74,20 @@ static String formatWhen(time_t t) {
   char buf[24];
   strftime(buf, sizeof(buf), "%a %d %b %H:%M", &lt);
   return String(buf);
+}
+
+// Local time as "Sat 21 Nov 07:00:05"
+static String formatWhenSec(time_t t) {
+  struct tm lt;
+  localtime_r(&t, &lt);
+  char buf[24];
+  strftime(buf, sizeof(buf), "%a %d %b %H:%M:%S", &lt);
+  return String(buf);
+}
+
+// "1 (06:00 weekdays)"
+static String alarmLabel(size_t idx) {
+  return String(idx + 1) + " (" + Alarms::describe(idx) + ")";
 }
 
 // Duration as "13h 02m" or "4m 10s"
@@ -121,6 +136,12 @@ struct Session {
   bool     moreHolding{false};     // more people than baseline read...
   uint32_t moreSinceMs{0};         // ...since then
   uint32_t lastPollMs{0};
+  // For the debug record (AlarmLog)
+  bool     scheduled{false};       // this is the alarm the record follows
+  bool     startedEmpty{false};    // bed read empty at alarm time
+  bool     rampLogged{false};
+  bool     sensorFailing{false};
+  uint16_t failedPolls{0};
 };
 
 static Session g_session;
@@ -164,44 +185,108 @@ static float rampVolume(uint32_t ringingMs) {
   return start + (max - start) * (ringingMs / rampMs);
 }
 
-// A fresh bed reading, or false if the sensor can't be reached or its
-// reading is stale
-static bool readBed(int& count) {
+// A fresh bed reading, or false (with the reason in `err`) if the sensor
+// can't be reached or its reading is stale
+static bool readBed(int& count, String& err) {
   WebInfo::BedState bed;
-  if (!WebInfo::fetchBedState(BED_OCCUPANCY_URL, BED_HTTP_TIMEOUT_MS, bed)) return false;
+  if (!WebInfo::fetchBedState(BED_OCCUPANCY_URL, BED_HTTP_TIMEOUT_MS, bed, err)) return false;
   const int64_t age{(int64_t)time(nullptr) - bed.time};
-  if (age > BED_MAX_READING_AGE || age < -BED_MAX_READING_AGE) return false;
+  if (age > BED_MAX_READING_AGE || age < -BED_MAX_READING_AGE) {
+    err = String("reading is ") + (long)age + " s old";
+    return false;
+  }
   count = bed.count;
   return true;
 }
 
-static void endSession(const char* why) {
-  Audio::stop();
-  g_session.state = State::IDLE;
-  out("Alarm off: %s\n", why);
+// Add to the debug record, but only for the scheduled alarm's session, so a
+// manual `ring` doesn't fill it up
+static void slog(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+static void slog(const char* fmt, ...) {
+  if (!g_session.scheduled) return;
+  va_list args;
+  va_start(args, fmt);
+  AlarmLog::addv(fmt, args);
+  va_end(args);
 }
 
-static void startSession(const char* why) {
+static void endSession(const char* why) {
+  Session& s{g_session};
+  const uint32_t now{millis()};
+  const uint32_t rung{totalRingMs(now)};
+  const bool everRang{rung > 0 || s.state == State::RINGING};
+  Audio::stop();
+  s.state = State::IDLE;
+  out("Alarm off: %s\n", why);
+  if (s.scheduled) {
+    if (everRang) {
+      AlarmLog::finish("Rang %lus, up to vol %.0f%%. %s", (unsigned long)(rung / 1000),
+                       rampVolume(rung), why);
+    } else {
+      AlarmLog::finish("NEVER RANG%s. %s",
+                       s.startedEmpty ? " (bed read empty at alarm time)" : "", why);
+    }
+  } else {
+    AlarmLog::add("Manual ring ended: %s", why);
+  }
+  s.scheduled = false;
+}
+
+static void startSession(const char* why, bool scheduled = false) {
   Session& s{g_session};
   if (s.state != State::IDLE) {
     out("%s -- alarm already going, ignored.\n", why);
+    if (scheduled) {
+      // The session that's going (a manual ring) stands in for this alarm
+      s.scheduled = true;
+      AlarmLog::setStage(AlarmLog::RUNNING);
+      AlarmLog::add("Went off while a ring was already going (%s);", stateName(s.state));
+      AlarmLog::add("following that one instead");
+    }
     return;
   }
   g_testing = false;
 
   int count;
-  const bool known{readBed(count)};
+  String err;
+  const bool known{readBed(count, err)};
   const uint32_t now{millis()};
+
+  if (scheduled) {
+    AlarmLog::setStage(AlarmLog::RUNNING);
+  } else {
+    AlarmLog::add("Manual ring: %s", why);
+  }
+  if (scheduled) {
+    AlarmLog::add("Vol %ld->%ld%% over %lds, sound %s", (long)Settings::get(Settings::START_VOLUME),
+                  (long)Settings::get(Settings::MAX_VOLUME), (long)Settings::get(Settings::RAMP_S),
+                  Settings::valueText(Settings::SOUND).c_str());
+    AlarmLog::add("away %lds up %lds back %lds max %ldm skip_empty %s",
+                  (long)Settings::get(Settings::AWAY_S), (long)Settings::get(Settings::UP_CONFIRM_S),
+                  (long)Settings::get(Settings::BACK_CONFIRM_S),
+                  (long)Settings::get(Settings::MAX_RING_MIN),
+                  Settings::get(Settings::SKIP_EMPTY) ? "on" : "off");
+    if (known) {
+      AlarmLog::add("Bed at alarm time: %d in bed", count);
+    } else {
+      AlarmLog::add("Bed at alarm time: no reading (%s)", err.c_str());
+    }
+  }
 
   // Bed empty at alarm time: don't ring yet, but wait the same as if they'd
   // just gotten up. If someone gets in within `away`, it rings from the
   // start of the ramp. The baseline is set by the first occupied reading.
   if (known && count == 0 && Settings::get(Settings::SKIP_EMPTY)) {
     s = Session{};
-    s.state       = State::AWAY;
-    s.lastCount   = 0;
-    s.awayStartMs = now;
-    s.lastPollMs  = now;
+    s.state        = State::AWAY;
+    s.lastCount    = 0;
+    s.awayStartMs  = now;
+    s.lastPollMs   = now;
+    s.scheduled    = scheduled;
+    s.startedEmpty = true;
+    slog("Empty + skip_empty: NOT ringing; rings if");
+    slog("someone is in bed %lds within %lds", (long)Settings::get(Settings::BACK_CONFIRM_S),
+         (long)Settings::get(Settings::AWAY_S));
     out("%s -- bed is empty, not ringing. Rings if someone gets in within %s.\n", why,
         formatDuration(Settings::get(Settings::AWAY_S)).c_str());
     return;
@@ -213,8 +298,16 @@ static void startSession(const char* why) {
   s.lastCount      = known ? count : -1;
   s.stretchStartMs = now;
   s.lastPollMs     = now;
+  s.scheduled      = scheduled;
   Audio::play(currentPattern());
   Audio::setVolume(rampVolume(0));
+  if (known) {
+    slog("Ringing at vol %.0f%%. Quiet once < %d in bed for %lds", rampVolume(0),
+         count > 0 ? count : 1, (long)Settings::get(Settings::UP_CONFIRM_S));
+  } else {
+    slog("Ringing at vol %.0f%%; first occupied reading", rampVolume(0));
+    slog("will set how many must stay in bed");
+  }
 
   if (known) {
     out("%s -- ringing. %d in bed; quiet once anyone gets up.\n", why, count);
@@ -229,9 +322,20 @@ static void onBedReading(int count, uint32_t now) {
   const uint32_t upConfirmMs{(uint32_t)Settings::get(Settings::UP_CONFIRM_S) * 1000U};
   const uint32_t backConfirmMs{(uint32_t)Settings::get(Settings::BACK_CONFIRM_S) * 1000U};
 
+  if (count != s.lastCount) {
+    if (s.lastCount < 0) {
+      slog("Bed: %d in bed (%s)", count, stateName(s.state));
+    } else {
+      slog("Bed: %d -> %d in bed (%s)", s.lastCount, count, stateName(s.state));
+    }
+  }
+
   // Sensor was down when the alarm started: the first occupied reading
   // sets the baseline
-  if (s.baseline == 0 && count > 0) s.baseline = count;
+  if (s.baseline == 0 && count > 0) {
+    s.baseline = count;
+    slog("Baseline set to %d by first occupied reading", count);
+  }
   s.lastCount = count;
 
   if (s.state == State::RINGING) {
@@ -245,6 +349,8 @@ static void onBedReading(int count, uint32_t now) {
       if (now - s.moreSinceMs >= backConfirmMs) {
         s.baseline = count;
         s.moreHolding = false;
+        slog("%d in bed for %lus: baseline raised to %d", count,
+             (unsigned long)((now - s.moreSinceMs) / 1000), count);
         out("%d in bed now.\n", count);
       }
     } else {
@@ -259,6 +365,9 @@ static void onBedReading(int count, uint32_t now) {
       }
       if (now - s.condSinceMs >= upConfirmMs) {
         s.ringMs += now - s.stretchStartMs;
+        slog("Got up: %d < %d for %lums. Quiet at vol %.0f%%,", count, needed,
+             (unsigned long)(now - s.condSinceMs), rampVolume(s.ringMs));
+        slog("rang %lus so far", (unsigned long)(s.ringMs / 1000));
         s.state = State::AWAY;
         s.awayStartMs = now;
         s.condHolding = false;
@@ -268,6 +377,10 @@ static void onBedReading(int count, uint32_t now) {
             needed, count, formatDuration(Settings::get(Settings::AWAY_S)).c_str());
       }
     } else {
+      if (s.condHolding) {
+        slog("Fewer in bed only %lums (< up_confirm): still ringing",
+             (unsigned long)(now - s.condSinceMs));
+      }
       s.condHolding = false;
     }
   } else if (s.state == State::AWAY) {
@@ -283,9 +396,15 @@ static void onBedReading(int count, uint32_t now) {
         s.condHolding = false;
         Audio::play(currentPattern());
         Audio::setVolume(rampVolume(totalRingMs(now)));
+        slog("In bed (%d >= %d) %lus: ringing at vol %.0f%%", count, needed,
+             (unsigned long)(backConfirmMs / 1000), rampVolume(totalRingMs(now)));
         out("Back in bed (%d) -- ringing again.\n", count);
       }
     } else {
+      if (s.condHolding) {
+        slog("In bed only %lus (< back_confirm): stays quiet",
+             (unsigned long)((now - s.condSinceMs) / 1000));
+      }
       s.condHolding = false;
     }
   }
@@ -314,6 +433,10 @@ static void serviceSession() {
     // Picks up setting changes made while ringing
     Audio::play(currentPattern());
     Audio::setVolume(rampVolume(rung));
+    if (!s.rampLogged && rung >= (uint32_t)Settings::get(Settings::RAMP_S) * 1000U) {
+      s.rampLogged = true;
+      slog("Ramp done: at vol %.0f%%", rampVolume(rung));
+    }
   } else if (s.state == State::AWAY) {
     if (now - s.awayStartMs >= (uint32_t)Settings::get(Settings::AWAY_S) * 1000U) {
       endSession("stayed out of bed. Good morning!");
@@ -324,13 +447,22 @@ static void serviceSession() {
   if (now - s.lastPollMs >= BED_POLL_INTERVAL_MS) {
     s.lastPollMs = now;
     int count;
-    if (readBed(count)) {
+    String err;
+    if (readBed(count, err)) {
+      if (s.sensorFailing) {
+        slog("Bed sensor back after %u failed polls", (unsigned)s.failedPolls);
+        s.sensorFailing = false;
+        s.failedPolls = 0;
+      }
       // Time each reading by when its poll started, not when the HTTP reply
       // arrived. Polls start BED_POLL_INTERVAL_MS apart, so with up_confirm
       // of 1 s the second "fewer" reading always confirms, however long each
       // request took.
       onBedReading(count, now);
     } else {
+      if (!s.sensorFailing) slog("Bed sensor: no reading (%s)", err.c_str());
+      s.sensorFailing = true;
+      s.failedPolls++;
       s.lastCount = -1;
     }
   }
@@ -350,27 +482,118 @@ static void checkAlarms() {
   const time_t nowMin{time(nullptr) / 60 * 60};
   if (nowMin <= g_lastAlarmCheck) {
     // A big backward clock step: start over from now
-    if (g_lastAlarmCheck - nowMin > ALARM_CATCHUP) g_lastAlarmCheck = nowMin;
+    if (g_lastAlarmCheck - nowMin > ALARM_CATCHUP) {
+      AlarmLog::add("Clock stepped back %lds", (long)(g_lastAlarmCheck - nowMin));
+      g_lastAlarmCheck = nowMin;
+    }
     return;
   }
 
   time_t t{g_lastAlarmCheck + 60};
-  if (t < nowMin - ALARM_CATCHUP) t = nowMin - ALARM_CATCHUP;
+  if (t < nowMin - ALARM_CATCHUP) {
+    AlarmLog::add("Clock stepped/stalled: %ld min never checked",
+                  (long)((nowMin - ALARM_CATCHUP - t) / 60));
+    t = nowMin - ALARM_CATCHUP;
+  }
   for (; t <= nowMin; t += 60) {
     struct tm lt;
     localtime_r(&t, &lt);
     size_t idx;
     bool   skipped;
-    if (Alarms::takeDue(lt, t, idx, skipped)) {
+    String detail;
+    const bool due{Alarms::takeDue(lt, t, idx, skipped, detail)};
+
+    // The minute the debug record is waiting for: note what was decided
+    const AlarmLog::Record& rec{AlarmLog::current()};
+    const bool ours{rec.stage == AlarmLog::WAITING && (time_t)rec.alarmAt == t};
+    if (ours) {
+      AlarmLog::add("Alarm minute checked at +%lds", (long)(time(nullptr) - t));
+      if (detail.length() == 0) detail = "no alarm set for this minute any more\n";
+      int start{0};
+      for (int nl{detail.indexOf('\n')}; nl >= 0; nl = detail.indexOf('\n', start)) {
+        AlarmLog::add("%s", detail.substring(start, nl).c_str());
+        start = nl + 1;
+      }
+    }
+
+    if (due) {
       char why[48];
       snprintf(why, sizeof(why), "Alarm %u (%s)", (unsigned)(idx + 1),
                Alarms::describe(idx).c_str());
-      startSession(why);
+      startSession(why, ours);
     } else if (skipped) {
       out("Alarm skipped, as asked. Back to the usual schedule.\n");
+      if (ours) AlarmLog::finish("SKIPPED (skip command)");
+    } else if (ours) {
+      AlarmLog::finish("NOT RUNG: no alarm due at its minute");
     }
   }
   g_lastAlarmCheck = nowMin;
+}
+
+// Keep the debug record following the next scheduled alarm. Skipped alarms
+// count, so the record shows the skip. Once a record is done, start the next.
+static void trackSchedule() {
+  static uint32_t lastMs{0};
+  if (millis() - lastMs < 1000) return;
+  lastMs = millis();
+
+  const time_t now{time(nullptr)};
+  const AlarmLog::Record& rec{AlarmLog::current()};
+  time_t when;
+  size_t idx;
+  const bool have{Alarms::next(now, when, idx, true)};
+
+  switch (rec.stage) {
+    case AlarmLog::NONE:
+    case AlarmLog::DONE:
+      if (have) {
+        AlarmLog::arm(when, alarmLabel(idx).c_str());
+        AlarmLog::add("Next alarm, %s away", formatDuration((int32_t)(when - now)).c_str());
+        AlarmLog::add("TZ %s", g_tzName.c_str());
+        if (Alarms::skipped(now) == when) AlarmLog::add("(it's skipped)");
+      }
+      break;
+    case AlarmLog::WAITING:
+      if ((time_t)rec.alarmAt > now) {
+        // Not due yet: follow schedule changes
+        if (!have) {
+          AlarmLog::finish("CANCELLED: no alarm on any more");
+        } else if (when != (time_t)rec.alarmAt) {
+          AlarmLog::add("Schedule changed; was %s",
+                        formatWhen((time_t)rec.alarmAt).c_str());
+          AlarmLog::retarget(when, alarmLabel(idx).c_str());
+          AlarmLog::add("now %s %s", formatWhen(when).c_str(), alarmLabel(idx).c_str());
+        }
+      } else if (now > (time_t)rec.alarmAt + ALARM_CATCHUP + 60) {
+        // checkAlarms() would have finished it at its minute
+        AlarmLog::finish("MISSED: its minute was never checked");
+      }
+      break;
+    case AlarmLog::RUNNING:
+      if (g_session.state == State::IDLE) {
+        AlarmLog::finish("? session ended without a record");  // shouldn't happen
+      }
+      break;
+  }
+}
+
+// Once the clock is set at boot: say why we rebooted, and settle a record
+// left waiting or running by the reboot
+static void logBoot() {
+  const uint32_t alive{AlarmLog::lastAliveBeforeBoot()};
+  AlarmLog::add("Booted, reset: %s", AlarmLog::resetReason());
+  AlarmLog::add("Last alive before: %s",
+                alive ? formatWhenSec(alive).c_str() : "unknown (power loss?)");
+
+  const AlarmLog::Record& rec{AlarmLog::current()};
+  // The minute we booted in is still checked (g_lastAlarmCheck)
+  const bool passed{(time_t)rec.alarmAt <= g_lastAlarmCheck};
+  if (rec.stage == AlarmLog::WAITING && passed) {
+    AlarmLog::finish("MISSED: not running at alarm time (reset: %s)", AlarmLog::resetReason());
+  } else if (rec.stage == AlarmLog::RUNNING) {
+    AlarmLog::finish("INTERRUPTED by reboot while going (reset: %s)", AlarmLog::resetReason());
+  }
 }
 
 // ============================================================================
@@ -414,7 +637,8 @@ static void printStatusLine() {
   bool bedRead;
   if (s.state == State::IDLE) {
     int count;
-    bedRead = readBed(count);
+    String err;
+    bedRead = readBed(count, err);
   } else {
     bedRead = s.lastCount >= 0;
   }
@@ -442,6 +666,49 @@ static void printAlarms() {
         a.enabled ? "on" : "off", a.builtin ? "(config.h)" : "");
   }
   out("%s\n", nextAlarmText().c_str());
+}
+
+static void printRecord(const AlarmLog::Record& r) {
+  if (r.stage == AlarmLog::NONE) {
+    out("  (nothing recorded)\n");
+    return;
+  }
+  out("  Alarm %s, scheduled %s\n", r.alarm, formatWhen((time_t)r.alarmAt).c_str());
+  switch (r.stage) {
+    case AlarmLog::WAITING: out("  Hasn't gone off yet\n"); break;
+    case AlarmLog::RUNNING: out("  Going now\n"); break;
+    default:                out("  Outcome: %s\n", r.outcome); break;
+  }
+  for (size_t i{0}; i < r.count; i++) {
+    const AlarmLog::Entry& e{r.entries[i]};
+    char text[sizeof(e.text) + 1];
+    strlcpy(text, e.text, sizeof(text));
+    if (i == r.count - 1 && r.dropped > 0) {
+      out("  ... %u entries dropped (log full); latest:\n", (unsigned)r.dropped);
+    }
+    if (e.time) {
+      out("  %s  %s\n", formatWhenSec(e.time).c_str(), text);
+    } else {
+      out("  boot +%-13.1f %s\n", e.uptimeMs / 1000.0F, text);
+    }
+  }
+}
+
+static void cmdDebug(char** tok, size_t count) {
+  const bool upcoming{count >= 2 && strcmp(tok[1], "next") == 0};
+  if (upcoming) {
+    out("== Upcoming alarm (record so far) ==\n");
+    printRecord(AlarmLog::current());
+  } else {
+    out("== Last alarm ==\n");
+    printRecord(AlarmLog::last());
+    out("('debug next' shows the record for the upcoming alarm)\n");
+  }
+  const uint32_t alive{AlarmLog::lastAliveBeforeBoot()};
+  out("Up %s, reset: %s, last alive before: %s\n",
+      formatDuration((int32_t)(millis() / 1000)).c_str(), AlarmLog::resetReason(),
+      alive ? formatWhenSec(alive).c_str() : "unknown");
+  if (AlarmLog::saveFailed()) out("Saving the record to flash FAILED since boot.\n");
 }
 
 static void printSettings() {
@@ -474,6 +741,7 @@ static void printHelp() {
   out("  alarm del <n>                  remove an added alarm\n");
   out("  alarm on|off <n>               turn an alarm on or off\n");
   out("  skip                           skip the next alarm only\n");
+  out("  debug [next]                   what happened with the last (or next) alarm\n");
   out("  unskip                         undo skip\n");
   out("  settings                       list volume, sound and bed settings\n");
   out("  set <name> <value>             change a setting (saved), e.g. set ramp 90\n");
@@ -584,6 +852,8 @@ static void cmdTest(char** tok, size_t count) {
 
 static void handleCommand(char* line) {
   for (char* p{line}; *p; p++) *p = tolower((unsigned char)*p);
+  char original[CMD_MAX_LEN + 1];
+  strlcpy(original, line, sizeof(original));
 
   char* tok[5];
   size_t count{0};
@@ -593,6 +863,13 @@ static void handleCommand(char* line) {
   if (count == 0) return;
   const char* cmd{tok[0]};
 
+  // Commands that can change what an alarm does go in the debug record
+  static const char* const READ_ONLY[] {"status", "alarms", "settings", "sounds",
+                                        "help",   "?",      "debug",    "test"};
+  bool readOnly{false};
+  for (const char* r : READ_ONLY) readOnly = readOnly || strcmp(cmd, r) == 0;
+  if (!readOnly) AlarmLog::add("Console: %s", original);
+
   if (strcmp(cmd, "status") == 0) {
     out("Timezone: %s (%s)\n", g_tzName.c_str(), g_tzPosix);
     printStatusLine();
@@ -600,6 +877,8 @@ static void handleCommand(char* line) {
     printAlarms();
   } else if (strcmp(cmd, "alarm") == 0) {
     cmdAlarm(tok, count);
+  } else if (strcmp(cmd, "debug") == 0) {
+    cmdDebug(tok, count);
   } else if (strcmp(cmd, "skip") == 0) {
     time_t when;
     size_t idx;
@@ -736,6 +1015,7 @@ void setup() {
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LED_OFF);
 
+  AlarmLog::begin();
   Settings::begin();
   Alarms::begin();
   Audio::begin();
@@ -749,11 +1029,14 @@ void setup() {
   WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t) { WiFi.enableIpV6(); },
                ARDUINO_EVENT_WIFI_STA_CONNECTED);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  unsigned wifiTries{1};
   while (WiFi.waitForConnectResult() != WL_CONNECTED) {
     Serial.println("WiFi failed, retrying in 5s...");
     delay(RETRY_DELAY_MS);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    wifiTries++;
   }
+  AlarmLog::add("Boot: WiFi joined, try %u", wifiTries);
   if (MDNS.begin(MDNS_HOSTNAME)) {
     MDNS.addService("http", "tcp", SERVER_PORT);
     Serial.println(String("mDNS: http://") + MDNS_HOSTNAME + ".local/");
@@ -765,15 +1048,20 @@ void setup() {
   // Timezone from location, then the clock from NTP. The first sync is
   // required; retry until it succeeds.
   lookupTimezone();
+  AlarmLog::add("Boot: TZ %s", g_tzName.c_str());
   WebInfo::initTime(g_tzPosix);
+  unsigned ntpTries{0};
   while (!WebInfo::clockValid() && !WebInfo::syncClock(NTP_SYNC_TIMEOUT_MS)) {
     Serial.println("Time sync failed, retrying in 5s...");
     delay(RETRY_DELAY_MS);
+    ntpTries++;
   }
+  AlarmLog::add("Boot: clock set, %u NTP failures first", ntpTries);
 
   // Check alarms from the current minute on, so an alarm set for the minute
   // we booted in still fires
   g_lastAlarmCheck = time(nullptr) / 60 * 60 - 60;
+  logBoot();
 
   webConsole.begin(server, "/", onConsoleLine);
   server.begin();
@@ -804,10 +1092,16 @@ void loop() {
   // keep working offline; only the bed sensor and console need WiFi.
   if (now - lastWifiCheckMs >= WIFI_CHECK_INTERVAL_MS) {
     lastWifiCheckMs = now;
+    static bool wifiDown{false};
     if (WiFi.status() != WL_CONNECTED) {
       Serial.println("WiFi lost, reconnecting...");
+      if (!wifiDown) AlarmLog::add("WiFi lost (status %d)", (int)WiFi.status());
+      wifiDown = true;
       WiFi.disconnect();
       WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    } else if (wifiDown) {
+      wifiDown = false;
+      AlarmLog::add("WiFi back");
     }
   }
 
@@ -822,14 +1116,19 @@ void loop() {
     if (lt.tm_hour >= DAILY_REFRESH_HOUR && lt.tm_yday != lastRefreshDay &&
         g_session.state == State::IDLE) {
       lastRefreshDay = lt.tm_yday;
-      out("%s\n", WebInfo::syncClock(NTP_SYNC_TIMEOUT_MS)
-                      ? "Clock re-synced from NTP."
-                      : "NTP sync failed, using onboard clock.");
+      const time_t before{time(nullptr)};
+      const uint32_t beforeMs{millis()};
+      const bool ok{WebInfo::syncClock(NTP_SYNC_TIMEOUT_MS)};
+      const long step{(long)(time(nullptr) - before) - (long)((millis() - beforeMs) / 1000)};
+      AlarmLog::add("Daily NTP sync %s, clock moved %lds", ok ? "OK" : "FAILED", step);
+      out("%s\n", ok ? "Clock re-synced from NTP." : "NTP sync failed, using onboard clock.");
     }
   }
 
   checkAlarms();
   serviceSession();
+  trackSchedule();
+  AlarmLog::loop();
 
   // LED: on while ringing or testing, blinking while out of bed
   const State st{g_session.state};

@@ -38,12 +38,14 @@ namespace Alarms {
   // returns the first one's index in `first`. An alarm that fired less than
   // ALARM_REFIRE_GUARD ago is ignored. If `when` is the skipped time (see
   // skipNext), the due alarms are marked fired but it returns false and sets
-  // `skipped`, and the skip is used up.
-  bool takeDue(const struct tm& lt, time_t when, size_t& first, bool& skipped);
+  // `skipped`, and the skip is used up. `detail` gets one line per alarm set
+  // for this hour and minute, saying what was decided for it and why.
+  bool takeDue(const struct tm& lt, time_t when, size_t& first, bool& skipped,
+               String& detail);
 
   // The next time any enabled alarm will go off after `now`, passing over a
-  // skipped one
-  bool next(time_t now, time_t& when, size_t& index);
+  // skipped one unless `includeSkipped`
+  bool next(time_t now, time_t& when, size_t& index, bool includeSkipped = false);
 
   // Skip the next alarm only: whatever goes off at that minute stays quiet,
   // and the schedule carries on as usual after it. Saved to flash. Returns
