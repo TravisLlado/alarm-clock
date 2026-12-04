@@ -632,22 +632,24 @@ static void printStatusLine() {
     const int32_t left{Settings::get(Settings::AWAY_S) - (int32_t)((now - s.awayStartMs) / 1000)};
     msg += " (" + formatDuration(left) + " left)";
   }
-  // Whether there's a current bed reading: the session's latest poll while
-  // an alarm is going, otherwise one read now
-  bool bedRead;
+  // The current bed reading: the session's latest poll while an alarm is
+  // going, otherwise one read now. -1 = no current reading.
+  int count{-1};
   if (s.state == State::IDLE) {
-    int count;
     String err;
-    bedRead = readBed(count, err);
+    if (!readBed(count, err)) count = -1;
   } else {
-    bedRead = s.lastCount >= 0;
+    count = s.lastCount;
   }
-  msg += bedRead ? " | bed read: yes" : " | bed read: NO";
+  msg += " | bed: ";
+  msg += count < 0 ? "DISCONNECTED" : count > 0 ? "occupied" : "unoccupied";
   if (s.state != State::IDLE) {
-    msg += " | bed ";
-    msg += s.lastCount < 0 ? String("?") : String(s.lastCount);
+    // people in bed / how many must stay in bed
+    msg += " (";
+    msg += count < 0 ? String("?") : String(count);
     msg += "/";
     msg += s.baseline;
+    msg += ")";
   }
   if (g_testing) msg += " | test";
   msg += " | ";

@@ -57,7 +57,7 @@ A `once` alarm fires at the next occurrence of its time and then turns itself of
 
 `skip` remembers the time of the next alarm, so adding an earlier alarm afterward doesn't move the skip. Only one alarm can be skipped at a time. It's saved to flash, so a reboot doesn't undo it. `status` and `alarms` show what's skipped, and the next alarm shown is the one after it. It stays in the list so you can turn it back on.
 
-A status line prints every minute while idle and every 5 s while an alarm is going, for example `bed 1/2` means one person in bed out of the two it's waiting for.
+A status line prints every minute while idle and every 5 s while an alarm is going, with the bed as `occupied`, `unoccupied` or `DISCONNECTED` (no current reading). During an alarm it adds a count: `bed: occupied (1/2)` means one person in bed out of the two it's waiting for.
 
 ### Settings
 
