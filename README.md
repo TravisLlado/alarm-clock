@@ -41,6 +41,8 @@ Open **http://alarmclock.local/** (or the IP printed at boot) for the [WebConsol
 | `alarm add <HH:MM> [days]` | Add an alarm. Days: `daily` (default), `weekdays`, `weekends`, `once`, or a list like `mon,wed,fri` or `mon-thu,sat` |
 | `alarm del <n>` | Remove an added alarm |
 | `alarm on <n>` / `alarm off <n>` | Turn an alarm on or off |
+| `skip` | Skip the next alarm only. Whatever would go off then stays quiet, and the schedule carries on as usual after it |
+| `unskip` | Undo `skip` |
 | `settings` | List the adjustable settings. `*` marks ones changed from the default |
 | `set <name> <value>` | Change a setting, e.g. `set ramp 90`, `set sound birds` |
 | `sounds` | List the alarm sounds and which one is selected |
@@ -49,7 +51,9 @@ Open **http://alarmclock.local/** (or the IP printed at boot) for the [WebConsol
 | `test [volume] [seconds]` | Play the sound at a fixed volume (default `max_volume`, 3 s) |
 | `stop` | Stop the alarm or the test |
 
-A `once` alarm fires at the next occurrence of its time and then turns itself off. It stays in the list so you can turn it back on.
+A `once` alarm fires at the next occurrence of its time and then turns itself off. Skipping a `once` alarm uses it up the same way.
+
+`skip` remembers the time of the next alarm, so adding an earlier alarm afterward doesn't move the skip. Only one alarm can be skipped at a time. It's saved to flash, so a reboot doesn't undo it. `status` and `alarms` show what's skipped, and the next alarm shown is the one after it. It stays in the list so you can turn it back on.
 
 A status line prints every minute while idle and every 5 s while an alarm is going, for example `bed 1/2` means one person in bed out of the two it's waiting for.
 

@@ -36,11 +36,25 @@ namespace Alarms {
   // Is any enabled alarm due at local time `lt` (= `when`, to the minute)?
   // Marks each due alarm as fired (ONCE alarms turn themselves off) and
   // returns the first one's index in `first`. An alarm that fired less than
-  // ALARM_REFIRE_GUARD ago is skipped.
-  bool takeDue(const struct tm& lt, time_t when, size_t& first);
+  // ALARM_REFIRE_GUARD ago is ignored. If `when` is the skipped time (see
+  // skipNext), the due alarms are marked fired but it returns false and sets
+  // `skipped`, and the skip is used up.
+  bool takeDue(const struct tm& lt, time_t when, size_t& first, bool& skipped);
 
-  // The next time any enabled alarm will go off after `now`
+  // The next time any enabled alarm will go off after `now`, passing over a
+  // skipped one
   bool next(time_t now, time_t& when, size_t& index);
+
+  // Skip the next alarm only: whatever goes off at that minute stays quiet,
+  // and the schedule carries on as usual after it. Saved to flash. Returns
+  // false if no alarm is on, or one is already skipped (its time in `when`).
+  bool skipNext(time_t now, time_t& when, size_t& index, String& err);
+
+  // Cancel the skip. Returns false if nothing was skipped.
+  bool unskip();
+
+  // The skipped alarm time, or 0 if none (or it's already passed)
+  time_t skipped(time_t now);
 
   // Day mask <-> text: "daily", "weekdays", "weekends", "once", or a list
   // like "mon,wed,fri" / "mon-thu,sat". parseDays expects lowercase.

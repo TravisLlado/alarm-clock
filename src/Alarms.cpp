@@ -12,6 +12,7 @@ static_assert(NUM_BUILTIN_ALARMS <= 32, "Built-in on/off state is a 32-bit mask"
 Alarms::Alarm s_alarms[MAX_ALARMS];
 size_t        s_count {0};
 time_t        s_lastFired[MAX_ALARMS] {};  // RAM only; 0 = not since boot
+time_t        s_skipAt {0};  // alarm minute to skip (Unix time), 0 = none
 
 Preferences s_prefs;
 
@@ -61,6 +62,16 @@ void save() {
   s_prefs.end();
 }
 
+void saveSkip() {
+  s_prefs.begin(ALARMS_NAMESPACE, false);
+  if (s_skipAt != 0) {
+    s_prefs.putLong64("skip_at", (int64_t)s_skipAt);
+  } else {
+    s_prefs.remove("skip_at");
+  }
+  s_prefs.end();
+}
+
 bool dayMatches(uint8_t days, int wday) { return days == ONCE || (days & (1U << wday)); }
 
 const char* const DAY_NAMES[7] {"sun", "mon", "tue", "wed", "thu", "fri", "sat"};
@@ -71,6 +82,9 @@ int dayIndex(const char* s, size_t len) {
   }
   return -1;
 }
+
+// The next time any enabled alarm will go off after `now`, skip or not
+bool nextAny(time_t now, time_t& when, size_t& index);
 
 }  // namespace
 
@@ -94,6 +108,7 @@ void begin() {
     s_prefs.getBytes("user", stored, bytes);
     n = bytes / sizeof(Stored);
   }
+  s_skipAt = (time_t)s_prefs.getLong64("skip_at", 0);
   s_prefs.end();
 
   for (size_t i{0}; i < n; i++) {
@@ -147,7 +162,13 @@ bool setEnabled(size_t index, bool enabled, String& err) {
   return true;
 }
 
-bool takeDue(const struct tm& lt, time_t when, size_t& first) {
+bool takeDue(const struct tm& lt, time_t when, size_t& first, bool& skipped) {
+  // A skip whose time has passed without an alarm (turned off since, or the
+  // clock jumped) is stale
+  if (s_skipAt != 0 && when > s_skipAt) {
+    s_skipAt = 0;
+    saveSkip();
+  }
   bool any{false};
   bool changed{false};
   for (size_t i{0}; i < s_count; i++) {
@@ -166,10 +187,52 @@ bool takeDue(const struct tm& lt, time_t when, size_t& first) {
     any = true;
   }
   if (changed) save();
+  skipped = false;
+  if (any && when == s_skipAt) {
+    s_skipAt = 0;
+    saveSkip();
+    skipped = true;
+    return false;
+  }
   return any;
 }
 
 bool next(time_t now, time_t& when, size_t& index) {
+  if (!nextAny(now, when, index)) return false;
+  if (when != s_skipAt) return true;
+  return nextAny(s_skipAt, when, index);
+}
+
+bool skipNext(time_t now, time_t& when, size_t& index, String& err) {
+  if (skipped(now) != 0) {
+    when = s_skipAt;
+    err = "Already skipping one. 'unskip' to undo it.";
+    return false;
+  }
+  if (!nextAny(now, when, index)) {
+    err = "No alarms on.";
+    return false;
+  }
+  s_skipAt = when;
+  saveSkip();
+  return true;
+}
+
+bool unskip() {
+  if (s_skipAt == 0) return false;
+  s_skipAt = 0;
+  saveSkip();
+  return true;
+}
+
+time_t skipped(time_t now) { return s_skipAt > now ? s_skipAt : 0; }
+
+}  // namespace Alarms
+
+namespace {
+
+bool nextAny(time_t now, time_t& when, size_t& index) {
+  using Alarms::Alarm;
   bool found{false};
   struct tm today;
   localtime_r(&now, &today);
@@ -196,6 +259,10 @@ bool next(time_t now, time_t& when, size_t& index) {
   }
   return found;
 }
+
+}  // namespace
+
+namespace Alarms {
 
 String formatDays(uint8_t days) {
   if (days == ONCE)     return "once";

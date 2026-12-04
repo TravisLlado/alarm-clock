@@ -360,11 +360,14 @@ static void checkAlarms() {
     struct tm lt;
     localtime_r(&t, &lt);
     size_t idx;
-    if (Alarms::takeDue(lt, t, idx)) {
+    bool   skipped;
+    if (Alarms::takeDue(lt, t, idx, skipped)) {
       char why[48];
       snprintf(why, sizeof(why), "Alarm %u (%s)", (unsigned)(idx + 1),
                Alarms::describe(idx).c_str());
       startSession(why);
+    } else if (skipped) {
+      out("Alarm skipped, as asked. Back to the usual schedule.\n");
     }
   }
   g_lastAlarmCheck = nowMin;
@@ -378,8 +381,11 @@ static String nextAlarmText() {
   time_t when;
   size_t idx;
   const time_t now{time(nullptr)};
-  if (!Alarms::next(now, when, idx)) return "no alarms on";
-  return "next " + formatWhen(when) + " (in " + formatDuration((int32_t)(when - now)) + ")";
+  const time_t skip{Alarms::skipped(now)};
+  const String skipText{skip ? " (skipping " + formatWhen(skip) + ")" : String()};
+  if (!Alarms::next(now, when, idx)) return "no alarms on" + skipText;
+  return "next " + formatWhen(when) + " (in " + formatDuration((int32_t)(when - now)) + ")" +
+         skipText;
 }
 
 static void printStatusLine() {
@@ -467,6 +473,8 @@ static void printHelp() {
   out("                                 once, or a list like mon,wed,fri / mon-thu\n");
   out("  alarm del <n>                  remove an added alarm\n");
   out("  alarm on|off <n>               turn an alarm on or off\n");
+  out("  skip                           skip the next alarm only\n");
+  out("  unskip                         undo skip\n");
   out("  settings                       list volume, sound and bed settings\n");
   out("  set <name> <value>             change a setting (saved), e.g. set ramp 90\n");
   out("  sounds                         list the alarm sounds (set sound <name>)\n");
@@ -592,6 +600,20 @@ static void handleCommand(char* line) {
     printAlarms();
   } else if (strcmp(cmd, "alarm") == 0) {
     cmdAlarm(tok, count);
+  } else if (strcmp(cmd, "skip") == 0) {
+    time_t when;
+    size_t idx;
+    String err;
+    if (Alarms::skipNext(time(nullptr), when, idx, err)) {
+      out("Skipping alarm %u (%s) at %s. The schedule carries on after that.\n",
+          (unsigned)(idx + 1), Alarms::describe(idx).c_str(), formatWhen(when).c_str());
+    } else {
+      out("%s\n", err.c_str());
+    }
+    out("%s\n", nextAlarmText().c_str());
+  } else if (strcmp(cmd, "unskip") == 0) {
+    out("%s\n", Alarms::unskip() ? "Skip cancelled." : "Nothing skipped.");
+    out("%s\n", nextAlarmText().c_str());
   } else if (strcmp(cmd, "settings") == 0) {
     printSettings();
   } else if (strcmp(cmd, "sounds") == 0) {
