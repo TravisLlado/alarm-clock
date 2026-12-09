@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Synthesize the built-in nature sounds into sounds/*.wav.
+"""Synthesize the built-in nature sounds.
 
     python3 tools/make_sounds.py
+
+Only sounds/forest.wav is compiled into the firmware. The standalone brook
+and birds clips go in sounds/extra/, which embed_sounds.py doesn't read; move
+one up into sounds/ to build it in too.
 
 Every sound here is generated from scratch (no samples), so there's nothing to
 license. Each clip is built to loop seamlessly: noise is filtered circularly,
@@ -24,6 +28,11 @@ import wave
 SR = 16000
 TWO_PI = 2.0 * math.pi
 OUT_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sounds"))
+EXTRA_DIR = os.path.join(OUT_DIR, "extra")  # kept, but not built in
+
+# Level of the birds against the water in the forest mix
+FOREST_WATER = 0.45
+FOREST_BIRDS = 0.4
 
 # Keep bird songs this far from the end of a clip, so the firmware's loop
 # crossfade (see embed_sounds.py) only ever blends background
@@ -124,8 +133,8 @@ def loud_normalize(x, target_rms):
     return peak_normalize([math.tanh(v * g) for v in x])
 
 
-def write_wav(name, x):
-    path = os.path.join(OUT_DIR, name + ".wav")
+def write_wav(name, x, out_dir=OUT_DIR):
+    path = os.path.join(out_dir, name + ".wav")
     pcm = array.array("h", (max(-32767, min(32767, int(round(v * 32767)))) for v in x))
     with wave.open(path, "wb") as w:
         w.setnchannels(1)
@@ -318,13 +327,14 @@ def birds(dur, seed):
 # Main #########################################################################
 
 def main():
-    os.makedirs(OUT_DIR, exist_ok=True)
+    os.makedirs(EXTRA_DIR, exist_ok=True)
     print("Writing:")
-    write_wav("brook", brook(8.0, seed=1))
-    write_wav("birds", birds(12.0, seed=7))
+    write_wav("brook", brook(8.0, seed=1), EXTRA_DIR)
+    write_wav("birds", birds(12.0, seed=7), EXTRA_DIR)
     water = brook(12.0, seed=2)
     song = birds(12.0, seed=11)
-    write_wav("forest", peak_normalize([0.45 * w + s for w, s in zip(water, song)]))
+    write_wav("forest", peak_normalize([FOREST_WATER * w + FOREST_BIRDS * s
+                                        for w, s in zip(water, song)]))
 
 
 if __name__ == "__main__":

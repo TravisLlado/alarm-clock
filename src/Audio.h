@@ -1,7 +1,7 @@
 #pragma once
 
 // Audio - beep patterns, or looping sound clips, on an I2S amplifier
-// (MAX98357A)
+// (MAX98357A), optionally with a soft once-a-second beep over them
 //
 // A dedicated FreeRTOS task generates the samples and feeds the I2S DMA, so
 // the sound never stutters while the main loop is blocked (e.g. waiting on an
@@ -25,10 +25,14 @@ namespace Audio {
     uint16_t gapMs;    // between beeps in a burst
     uint8_t  beeps;    // beeps per burst
     uint16_t pauseMs;  // silence after each burst
+    // Peak level of a soft beep mixed over the sound once a second (the
+    // NOBED_BEEP_* timing in config.h), % of full scale. 0 = none.
+    uint8_t  tickLevel;
 
     bool operator==(const Pattern& o) const {
       return sound == o.sound && freqHz == o.freqHz && beepMs == o.beepMs &&
-             gapMs == o.gapMs && beeps == o.beeps && pauseMs == o.pauseMs;
+             gapMs == o.gapMs && beeps == o.beeps && pauseMs == o.pauseMs &&
+             tickLevel == o.tickLevel;
     }
     bool operator!=(const Pattern& o) const { return !(*this == o); }
   };

@@ -16,6 +16,10 @@
  * sound and bed behavior are adjustable from the console too; every change is
  * saved to flash. Type `help` for commands.
  *
+ * If the bed sensor can't be read while ringing, getting up can't stop the
+ * alarm, so it plays the forest clip with a soft beep every second instead.
+ * The onboard BOOT button stops the alarm at any time.
+ *
  * Time comes from NTP; the timezone is looked up from the public IP's
  * location at boot, falling back to TIMEZONE_POSIX in config.h.
  */
@@ -115,7 +119,12 @@ static String formatDuration(int32_t s) {
 //   seconds within `away` seconds of getting up. The volume ramp carries on
 //   from where it was.
 // AWAY -> IDLE once `away` seconds pass without that. Done for this alarm.
-// RINGING -> IDLE after max_ring minutes of ringing in total, or `stop`.
+// RINGING -> IDLE after max_ring minutes of ringing in total.
+// RINGING/AWAY -> IDLE on `stop` or the button.
+//
+// While RINGING with no bed reading (none at alarm time, or none for
+// NOBED_AFTER_MS), it plays the no-bed sound: NO_BED_SOUND with a beep every
+// second over it. The first good reading switches back to `sound`.
 //
 // `baseline` is the most people confirmed in bed while ringing: the first
 // reading when the alarm starts, raised if more people read for
@@ -142,6 +151,8 @@ struct Session {
   bool     rampLogged{false};
   bool     sensorFailing{false};
   uint16_t failedPolls{0};
+  uint32_t failingSinceMs{0};      // first failed poll of the current outage
+  bool     noBed{false};           // playing the no-bed sound
 };
 
 static Session g_session;
@@ -159,14 +170,21 @@ static const char* stateName(State s) {
   return "?";
 }
 
-static Audio::Pattern currentPattern() {
-  Audio::Pattern p;
+// The alarm sound: `sound` normally, or the no-bed sound (NO_BED_SOUND with
+// a beep each second) when the bed sensor is down
+static Audio::Pattern currentPattern(bool noBed = false) {
+  Audio::Pattern p {};
   p.sound   = (uint8_t)Settings::get(Settings::SOUND);
   p.freqHz  = (uint16_t)Settings::get(Settings::FREQ_HZ);
   p.beepMs  = (uint16_t)Settings::get(Settings::BEEP_MS);
   p.gapMs   = (uint16_t)Settings::get(Settings::GAP_MS);
   p.beeps   = (uint8_t)Settings::get(Settings::BEEPS);
   p.pauseMs = (uint16_t)Settings::get(Settings::PAUSE_MS);
+  if (noBed) {
+    uint8_t clip;
+    if (Sounds::find(NO_BED_SOUND, clip)) p.sound = clip;
+    p.tickLevel = (uint8_t)Settings::get(Settings::NOBED_BEEP);
+  }
   return p;
 }
 
@@ -299,20 +317,27 @@ static void startSession(const char* why, bool scheduled = false) {
   s.stretchStartMs = now;
   s.lastPollMs     = now;
   s.scheduled      = scheduled;
-  Audio::play(currentPattern());
+  if (!known) {
+    // Counts as the start of an outage, so `Bed sensor back` gets logged
+    s.sensorFailing  = true;
+    s.failingSinceMs = now;
+    s.noBed          = true;
+  }
+  Audio::play(currentPattern(s.noBed));
   Audio::setVolume(rampVolume(0));
   if (known) {
     slog("Ringing at vol %.0f%%. Quiet once < %d in bed for %lds", rampVolume(0),
          count > 0 ? count : 1, (long)Settings::get(Settings::UP_CONFIRM_S));
   } else {
-    slog("Ringing at vol %.0f%%; first occupied reading", rampVolume(0));
-    slog("will set how many must stay in bed");
+    slog("Ringing at vol %.0f%%, no-bed sound; first", rampVolume(0));
+    slog("occupied reading sets how many must stay in bed");
   }
 
   if (known) {
     out("%s -- ringing. %d in bed; quiet once anyone gets up.\n", why, count);
   } else {
-    out("%s -- ringing. Bed sensor not answering; will keep trying.\n", why);
+    out("%s -- ringing. Bed sensor not answering; will keep trying. "
+        "Press the button or type 'stop' to stop it.\n", why);
   }
 }
 
@@ -394,7 +419,7 @@ static void onBedReading(int count, uint32_t now) {
         s.state = State::RINGING;
         s.stretchStartMs = now;
         s.condHolding = false;
-        Audio::play(currentPattern());
+        Audio::play(currentPattern(s.noBed));
         Audio::setVolume(rampVolume(totalRingMs(now)));
         slog("In bed (%d >= %d) %lus: ringing at vol %.0f%%", count, needed,
              (unsigned long)(backConfirmMs / 1000), rampVolume(totalRingMs(now)));
@@ -430,8 +455,8 @@ static void serviceSession() {
       endSession(why);
       return;
     }
-    // Picks up setting changes made while ringing
-    Audio::play(currentPattern());
+    // Picks up setting changes (and the no-bed sound) while ringing
+    Audio::play(currentPattern(s.noBed));
     Audio::setVolume(rampVolume(rung));
     if (!s.rampLogged && rung >= (uint32_t)Settings::get(Settings::RAMP_S) * 1000U) {
       s.rampLogged = true;
@@ -454,16 +479,33 @@ static void serviceSession() {
         s.sensorFailing = false;
         s.failedPolls = 0;
       }
+      if (s.noBed) {
+        s.noBed = false;
+        if (s.state == State::RINGING) {
+          slog("Bed reading back: normal sound");
+          out("Bed sensor back -- normal alarm sound.\n");
+        }
+      }
       // Time each reading by when its poll started, not when the HTTP reply
       // arrived. Polls start BED_POLL_INTERVAL_MS apart, so with up_confirm
       // of 1 s the second "fewer" reading always confirms, however long each
       // request took.
       onBedReading(count, now);
     } else {
-      if (!s.sensorFailing) slog("Bed sensor: no reading (%s)", err.c_str());
+      if (!s.sensorFailing) {
+        slog("Bed sensor: no reading (%s)", err.c_str());
+        s.failingSinceMs = now;
+      }
       s.sensorFailing = true;
       s.failedPolls++;
       s.lastCount = -1;
+      if (!s.noBed && now - s.failingSinceMs >= NOBED_AFTER_MS) {
+        s.noBed = true;
+        if (s.state == State::RINGING) {
+          slog("No bed reading %lus: no-bed sound", (unsigned long)((now - s.failingSinceMs) / 1000));
+          out("Bed sensor not answering -- no-bed sound. Press the button or type 'stop' to stop it.\n");
+        }
+      }
     }
   }
 }
@@ -628,6 +670,7 @@ static void printStatusLine() {
     snprintf(buf, sizeof(buf), " vol %.0f%% (%lus)", rampVolume(totalRingMs(now)),
              (unsigned long)(totalRingMs(now) / 1000));
     msg += buf;
+    if (s.noBed) msg += " no-bed sound";
   } else if (s.state == State::AWAY) {
     const int32_t left{Settings::get(Settings::AWAY_S) - (int32_t)((now - s.awayStartMs) / 1000)};
     msg += " (" + formatDuration(left) + " left)";
@@ -750,8 +793,10 @@ static void printHelp() {
   out("  sounds                         list the alarm sounds (set sound <name>)\n");
   out("  defaults                       restore every setting to its config.h default\n");
   out("  ring                           start an alarm now\n");
-  out("  test [volume] [seconds]        play the sound at a fixed volume\n");
-  out("  stop                           stop the alarm or test\n");
+  out("  test [nobed] [volume] [seconds]\n");
+  out("                                 play the sound at a fixed volume\n");
+  out("                                 (nobed: the bed-sensor-down sound)\n");
+  out("  stop                           stop the alarm or test (or press the button)\n");
 }
 
 // ============================================================================
@@ -828,6 +873,12 @@ static void cmdTest(char** tok, size_t count) {
     out("An alarm is going -- 'stop' it first.\n");
     return;
   }
+  // `test nobed ...` plays the sound used when the bed sensor is down
+  const bool noBed{count >= 2 && strcmp(tok[1], "nobed") == 0};
+  if (noBed) {
+    tok++;
+    count--;
+  }
   long volume{Settings::get(Settings::MAX_VOLUME)};
   long seconds{TEST_DEFAULT_SECONDS};
   char* end;
@@ -845,11 +896,16 @@ static void cmdTest(char** tok, size_t count) {
       return;
     }
   }
-  Audio::play(currentPattern());
+  Audio::play(currentPattern(noBed));
   Audio::setVolume((float)volume);
   g_testing = true;
   g_testUntilMs = millis() + (uint32_t)seconds * 1000U;
-  out("Test: volume %ld for %ld s\n", volume, seconds);
+  if (noBed) {
+    out("Test: no-bed sound (beep %ld%%), volume %ld for %ld s\n",
+        (long)Settings::get(Settings::NOBED_BEEP), volume, seconds);
+  } else {
+    out("Test: volume %ld for %ld s\n", volume, seconds);
+  }
 }
 
 static void handleCommand(char* line) {
@@ -982,6 +1038,34 @@ static void pollSerialCommand() {
 }
 
 // ============================================================================
+// Button
+// ============================================================================
+
+// Act once per press, when it has read pressed for BUTTON_DEBOUNCE_MS
+static void pollButton() {
+  static bool     stable{false};    // debounced: pressed
+  static bool     raw{false};
+  static uint32_t rawSinceMs{0};
+  const uint32_t now{millis()};
+  const bool pressed{digitalRead(BUTTON_PIN) == LOW};
+  if (pressed != raw) {
+    raw = pressed;
+    rawSinceMs = now;
+  }
+  if (raw == stable || now - rawSinceMs < BUTTON_DEBOUNCE_MS) return;
+  stable = raw;
+  if (!stable) return;  // released
+
+  if (g_session.state != State::IDLE) {
+    endSession("stopped with the button.");
+  } else if (g_testing) {
+    g_testing = false;
+    Audio::stop();
+    out("Test stopped (button).\n");
+  }
+}
+
+// ============================================================================
 // Setup
 // ============================================================================
 
@@ -1016,6 +1100,7 @@ void setup() {
 
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LED_OFF);
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
 
   AlarmLog::begin();
   Settings::begin();
@@ -1127,6 +1212,7 @@ void loop() {
     }
   }
 
+  pollButton();
   checkAlarms();
   serviceSession();
   trackSchedule();

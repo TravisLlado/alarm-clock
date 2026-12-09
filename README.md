@@ -8,25 +8,35 @@ An alarm clock that turns itself off when you get out of bed. An ESP32-C3 SuperM
 |---|---|---|
 | VIN | 5V | |
 | GND | GND | |
-| BCLK | GPIO5 | `I2S_BCLK_PIN` |
-| LRC | GPIO6 | `I2S_LRCLK_PIN` |
-| DIN | GPIO7 | `I2S_DOUT_PIN` |
-| SD | GPIO10 | `AMP_SD_PIN`. Low shuts the amp down between alarms, so it doesn't hiss. High selects the left channel, and both channels carry the same signal. If you leave SD unconnected, set `AMP_SD_PIN` to `-1`. The board's onboard pull-up then keeps the amp on all the time |
+| BCLK | GPIO3 | `I2S_BCLK_PIN` |
+| LRC | GPIO4 | `I2S_LRCLK_PIN` |
+| DIN | GPIO1 | `I2S_DOUT_PIN` |
+| SD | GPIO0 | `AMP_SD_PIN`. Low shuts the amp down between alarms, so it doesn't hiss. High selects the left channel, and both channels carry the same signal. If you leave SD unconnected, set `AMP_SD_PIN` to `-1`. The board's onboard pull-up then keeps the amp on all the time |
 | GAIN | not connected | Floating gives 9 dB. Tie it to GND for 12 dB or to VIN for 6 dB, if the volume range needs moving |
 | Speaker +/− | speaker | 4–8 Ω |
 
-The onboard LED (GPIO8) stays on while the alarm rings and blinks while it waits to see whether you get back in bed. GPIO2, 8 and 9 are strapping pins and aren't used for anything else.
+The onboard LED (GPIO8) stays on while the alarm rings and blinks while it waits to see whether you get back in bed. The onboard BOOT button (GPIO9) stops the alarm (see [The button](#the-button)). All the amp's wires go to the same side of the board as 5V and GND. GPIO2, 8 and 9 are strapping pins. GPIO2 is left free, because the amp could hold it low at power-up and stop the board from booting.
 
 ## How an alarm goes
 
-1. At the alarm time it reads the bed. If the bed reads empty, it doesn't ring yet (`skip_empty`). It waits as if you'd just gotten up (step 4), so if someone gets in within `away` it rings, starting from the bottom of the ramp. If the sensor can't be reached, it rings anyway.
-2. It plays the alarm sound: bursts of beeps, or a looping clip such as birdsong (see [Sounds](#sounds)). The volume ramps from `start_volume` to `max_volume` over `ramp` seconds (by default 0 → 100 over 180 s), then holds.
+1. At the alarm time it reads the bed. If the bed reads empty, it doesn't ring yet (`skip_empty`). It waits as if you'd just gotten up (step 4), so if someone gets in within `away` it rings, starting from the bottom of the ramp. If the sensor can't be reached, it rings anyway, with the [no-bed sound](#when-the-bed-sensor-is-down).
+2. It plays the alarm sound: bursts of beeps, or a looping clip of a brook with birds (see [Sounds](#sounds)). The volume ramps from `start_volume` to `max_volume` over `ramp` seconds (by default 0 → 100 over 180 s), then holds.
 3. **It counts people (occupied sides), not which side they're on.** When the count drops below the count at the start for `up_confirm` seconds (1 s, so two readings in a row), it goes quiet. One person getting up is enough.
 4. For the next `away` seconds (15 min), if the count gets back to where it started for `back_confirm` seconds (15 s), it rings again. The ramp picks up where it left off. After 15 minutes without that, it's done.
 
 Two people in bed, one gets up: the count goes 2 → 1 and the alarm goes quiet. If the other person then rolls onto the empty side, the count stays 1, so the alarm stays quiet. During a roll both sides can read occupied for a second or two. That's why `back_confirm` is longer than `up_confirm`.
 
 If a second person gets into bed while it's ringing, and stays for `back_confirm`, the count it waits for goes up to 2. After `max_ring` minutes of ringing in total (30), it gives up. That covers a dead sensor or an empty house.
+
+### When the bed sensor is down
+
+If there's no bed reading, getting up can't stop the alarm, so it plays a different sound to say so: the `forest` clip with a soft beep once a second over it, whatever `sound` is set to. It switches to this right away if there's no reading at alarm time, or after 10 s without one while ringing, so one dropped reading doesn't switch sounds. The first good reading switches back to the usual sound. Stop it with the button or `stop`, or it gives up after `max_ring`.
+
+The beep is an 880 Hz sine, 150 ms long with soft edges. `nobed_beep` sets its level (default 20 % of full scale, a little under the forest clip's average level); the volume ramp applies to both. Try levels with `test nobed`, e.g. `set nobed_beep 15` then `test nobed 60 10`. Pitch and timing are `NOBED_*` in `config.h`.
+
+### The button
+
+Pressing the SuperMini's onboard BOOT button ends the alarm, the same as `stop`. That works while it's ringing or while it's waiting to see if you get back in bed, and it also stops a `test`. It does nothing when nothing is going. Holding it while plugging in still puts the board into the bootloader.
 
 Volume is 0–100 on a perceptual scale. Amplitude follows the square of the volume, so 50 is about a quarter of full amplitude (−12 dB), and the ramp sounds more even than a linear one.
 
@@ -46,18 +56,19 @@ Open **http://alarmclock.local/** (or the IP printed at boot) for the [WebConsol
 | `debug` | What happened with the last alarm, and why (see [Debug record](#debug-record)) |
 | `debug next` | The record so far for the upcoming alarm |
 | `settings` | List the adjustable settings. `*` marks ones changed from the default |
-| `set <name> <value>` | Change a setting, e.g. `set ramp 90`, `set sound birds` |
+| `set <name> <value>` | Change a setting, e.g. `set ramp 90`, `set sound forest` |
 | `sounds` | List the alarm sounds and which one is selected |
 | `defaults` | Put every setting back to its `config.h` default |
 | `ring` | Start an alarm now, with the full ramp and bed logic |
 | `test [volume] [seconds]` | Play the sound at a fixed volume (default `max_volume`, 3 s) |
-| `stop` | Stop the alarm or the test |
+| `test nobed [volume] [seconds]` | Same, with the sound used when the bed sensor is down |
+| `stop` | Stop the alarm or the test (so does the button) |
 
 A `once` alarm fires at the next occurrence of its time and then turns itself off. Skipping a `once` alarm uses it up the same way.
 
 `skip` remembers the time of the next alarm, so adding an earlier alarm afterward doesn't move the skip. Only one alarm can be skipped at a time. It's saved to flash, so a reboot doesn't undo it. `status` and `alarms` show what's skipped, and the next alarm shown is the one after it. It stays in the list so you can turn it back on.
 
-A status line prints every minute while idle and every 5 s while an alarm is going, with the bed as `occupied`, `unoccupied` or `DISCONNECTED` (no current reading). During an alarm it adds a count: `bed: occupied (1/2)` means one person in bed out of the two it's waiting for.
+A status line prints every minute while idle and every 5 s while an alarm is going (`no-bed sound` when that's playing), with the bed as `occupied`, `unoccupied` or `DISCONNECTED` (no current reading). During an alarm it adds a count: `bed: occupied (1/2)` means one person in bed out of the two it's waiting for.
 
 ### Settings
 
@@ -66,7 +77,7 @@ A status line prints every minute while idle and every 5 s while an alarm is goi
 | `start_volume` | 0 % | Volume when an alarm starts |
 | `max_volume` | 100 % | Volume at the end of the ramp |
 | `ramp` | 180 s | Time from start to max volume |
-| `sound` | sine | `sine` or `square` beeps, or a clip: `birds`, `brook`, `forest`, or any WAV you add |
+| `sound` | sine | `sine` or `square` beeps, or a clip: `forest`, or any WAV you add |
 | `freq` | 1000 Hz | Beep pitch (tones only) |
 | `beep` | 100 ms | Length of each beep (tones only) |
 | `gap` | 100 ms | Silence between beeps in a burst (tones only) |
@@ -77,6 +88,7 @@ A status line prints every minute while idle and every 5 s while an alarm is goi
 | `back_confirm` | 15 s | Back in bed for this long and it rings again |
 | `max_ring` | 30 min | Give up after this much ringing in total (0 = never) |
 | `skip_empty` | on | If the bed is empty at alarm time, wait up to `away` for someone to get in before ringing |
+| `nobed_beep` | 20 % | Level of the once-a-second beep in the [no-bed sound](#when-the-bed-sensor-is-down) |
 
 ### Debug record
 
@@ -98,11 +110,11 @@ Both records are saved to flash, so they survive reboots and power loss. While a
 
 | Clip | Length | What it is |
 |---|---|---|
-| `birds` | 12 s | Four birds at different distances (chirps, a trill, a whistle, a warble) over a faint breeze |
-| `brook` | 8 s | Running water: a broadband rush plus a scatter of bubbles |
-| `forest` | 12 s | A brook with birds over it |
+| `forest` | 12 s | Running water with birds over it. The birds are mixed in quieter than the water (`FOREST_WATER` 0.45, `FOREST_BIRDS` 0.4 in the script), so the water stays audible. Also the base of the no-bed sound |
 
-`tools/make_sounds.py` synthesizes all three from scratch, with no samples, so there's nothing to license. They're built to loop without a seam. The script uses fixed seeds, so re-running it gives the same files. Change a seed for a different take. Preview a clip on a Mac with `afplay sounds/birds.wav`.
+Two more clips are kept in `sounds/extra/` but not built in: `brook` (8 s of running water on its own) and `birds` (12 s of four birds over a faint breeze). The build only reads WAVs directly in `sounds/`, so move one up a level to add it.
+
+`tools/make_sounds.py` synthesizes all three from scratch, with no samples, so there's nothing to license. They're built to loop without a seam. The script uses fixed seeds, so re-running it gives the same files. Change a seed for a different take. Preview a clip on a Mac with `afplay sounds/forest.wav`.
 
 ### Adding your own
 
@@ -115,7 +127,7 @@ Drop a WAV into `sounds/` and rebuild. `sounds/rain.wav` becomes `set sound rain
 - given a 20 ms crossfade from its end into its start, so the loop doesn't click
 - normalized to full scale. `volume` sets the level from there
 
-Each second of audio costs 32 KB of flash. The firmware uses a single 3 MB app partition (`huge_app.csv`, no OTA slot), and about 1 MB of it is free for more clips. A clip that loops naturally works best: steady ambience, or a recording that starts and ends in quiet.
+Each second of audio costs 32 KB of flash. The firmware uses a single 3 MB app partition (`huge_app.csv`, no OTA slot), and about 1.6 MB of it is free for more clips (about 50 s). A clip that loops naturally works best: steady ambience, or a recording that starts and ends in quiet.
 
 ## Alarms in config.h
 

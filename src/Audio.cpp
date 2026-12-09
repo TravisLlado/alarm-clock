@@ -19,6 +19,13 @@ constexpr int GAIN_SMOOTH_SHIFT {8};
 constexpr int32_t FULL_SCALE {32767};
 constexpr uint32_t EDGE_SAMPLES {AUDIO_SAMPLE_RATE * BEEP_EDGE_MS / 1000};
 
+// The once-a-second beep (Pattern::tickLevel)
+constexpr uint32_t TICK_PERIOD {AUDIO_SAMPLE_RATE * NOBED_PERIOD_MS / 1000};
+constexpr uint32_t TICK_LEN    {AUDIO_SAMPLE_RATE * NOBED_BEEP_MS / 1000};
+constexpr uint32_t TICK_EDGE   {AUDIO_SAMPLE_RATE * NOBED_EDGE_MS / 1000};
+constexpr uint32_t TICK_INC    {(uint32_t)(((uint64_t)NOBED_BEEP_HZ << 32) / AUDIO_SAMPLE_RATE)};
+static_assert(TICK_LEN <= TICK_PERIOD && 2 * TICK_EDGE <= TICK_LEN, "check NOBED_BEEP_* timing");
+
 // Shared with the audio task
 portMUX_TYPE       s_mux = portMUX_INITIALIZER_UNLOCKED;
 Audio::Pattern     s_pattern {};           // guarded by s_mux
@@ -41,6 +48,7 @@ struct Timing {
   uint32_t slot;      // beep + gap
   uint32_t beeps;
   uint32_t period;    // whole burst plus pause; 0 = silent
+  int32_t  tickAmp;   // Q15 peak of the once-a-second beep; 0 = none
 };
 
 uint32_t msToSamples(uint32_t ms) { return ms * AUDIO_SAMPLE_RATE / 1000; }
@@ -48,6 +56,7 @@ uint32_t msToSamples(uint32_t ms) { return ms * AUDIO_SAMPLE_RATE / 1000; }
 Timing toTiming(const Audio::Pattern& p) {
   Timing t {};
   t.sound    = p.sound;
+  t.tickAmp  = (int32_t)p.tickLevel * FULL_SCALE / 100;
   if (const Sounds::Clip* c{Sounds::clip(p.sound)}) {
     t.clip    = c->data;
     t.clipLen = c->length;
@@ -73,6 +82,19 @@ int32_t envelope(const Timing& t, uint32_t pos) {
   return (int32_t)(edge * FULL_SCALE / EDGE_SAMPLES);
 }
 
+// The once-a-second beep at sample `pos` of its period, Q15 before tickAmp:
+// a sine with a raised-cosine fade in and out, so it starts and ends softly
+int32_t tick(uint32_t pos, uint32_t phase) {
+  if (pos >= TICK_LEN) return 0;
+  const uint32_t edge{pos < TICK_LEN - 1 - pos ? pos : TICK_LEN - 1 - pos};
+  const int32_t s{s_sine[phase >> (32 - SINE_BITS)]};
+  if (edge >= TICK_EDGE) return s;
+  // (1 - cos(pi * edge / TICK_EDGE)) / 2, from the sine table
+  const uint32_t idx{(SINE_LEN / 4 + edge * (SINE_LEN / 2) / TICK_EDGE) % SINE_LEN};
+  const int32_t env{(FULL_SCALE - s_sine[idx]) / 2};
+  return (s * env) >> 15;
+}
+
 int32_t oscillator(const Timing& t, uint32_t phase) {
   if (t.sound == Sounds::SQUARE) return (phase & 0x80000000U) ? FULL_SCALE : -FULL_SCALE;
   return s_sine[phase >> (32 - SINE_BITS)];
@@ -87,6 +109,8 @@ void audioTask(void*) {
   Timing   timing {};
   uint32_t pos {0};
   uint32_t phase {0};
+  uint32_t tickPos {0};
+  uint32_t tickPhase {0};
   int32_t  gain {0};
   bool     running {false};
 
@@ -102,15 +126,19 @@ void audioTask(void*) {
       running = true;
       pos = 0;
       phase = 0;
+      tickPos = 0;
+      tickPhase = 0;
       gain = 0;
     }
 
     portENTER_CRITICAL(&s_mux);
     if (s_patternChanged) {
       const uint8_t oldSound{timing.sound};
+      const bool    hadTick{timing.tickAmp > 0};
       timing = toTiming(s_pattern);
       s_patternChanged = false;
       if (timing.sound != oldSound || pos >= timing.period) pos = 0;
+      if (!hadTick) tickPos = 0;  // start on a beep
     }
     portEXIT_CRITICAL(&s_mux);
 
@@ -127,6 +155,14 @@ void audioTask(void*) {
         if (++pos >= timing.period) pos = 0;
       }
       phase += timing.phaseInc;
+      if (timing.tickAmp > 0) {
+        const int32_t b{(tick(tickPos, tickPhase) * timing.tickAmp) >> 15};
+        v += (b * gain) >> 15;
+        if (v > FULL_SCALE) v = FULL_SCALE;
+        if (v < -FULL_SCALE) v = -FULL_SCALE;
+        tickPhase += TICK_INC;
+        if (++tickPos >= TICK_PERIOD) tickPos = 0;
+      }
       buf[2 * i]     = (int16_t)v;
       buf[2 * i + 1] = (int16_t)v;
     }

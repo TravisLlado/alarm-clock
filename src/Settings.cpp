@@ -38,6 +38,7 @@ const Def DEFS[] = {
   {"back_confirm", Kind::NUMBER, DEFAULT_BACK_CONFIRM_S, 0,   300,   "s",   "back in bed this long = rings again"},
   {"max_ring",     Kind::NUMBER, DEFAULT_MAX_RING_MIN,   0,   240,   "min", "give up after this much ringing (0 = never)"},
   {"skip_empty",   Kind::ONOFF,  DEFAULT_SKIP_EMPTY,     0,   1,     "",    "if the bed is empty at alarm time, wait for someone to get in"},
+  {"nobed_beep",   Kind::NUMBER, DEFAULT_NOBED_BEEP,     0,   100,   "%",   "level of the once-a-second beep when the bed sensor is down"},
 };
 static_assert(sizeof(DEFS) / sizeof(DEFS[0]) == Settings::COUNT,
               "DEFS needs one entry per Settings::Id, in order");

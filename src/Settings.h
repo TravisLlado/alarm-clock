@@ -27,6 +27,7 @@ namespace Settings {
     BACK_CONFIRM_S,
     MAX_RING_MIN,
     SKIP_EMPTY,
+    NOBED_BEEP,
     COUNT
   };
 

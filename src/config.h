@@ -96,6 +96,14 @@ constexpr int32_t DEFAULT_BACK_CONFIRM_S {15};           // s [back_confirm]
 constexpr int32_t DEFAULT_MAX_RING_MIN   {30};           // min [max_ring]
 constexpr int32_t DEFAULT_SKIP_EMPTY     {1};            // on/off [skip_empty]
 
+// Bed sensor down. While the alarm rings with no bed reading, getting up
+// can't stop it (only the button or the console can), so it plays a
+// different sound: the NO_BED_SOUND clip with a gentle beep once a second
+// over it, whatever `sound` is set to. NOBED_BEEP is the beep's peak level,
+// % of full scale, before the volume ramp; the forest clip's average (RMS)
+// level is about 20 % of full scale, and a sine at 20 % averages ~14 %.
+constexpr int32_t DEFAULT_NOBED_BEEP {20};  // % [nobed_beep]
+
 // Bed occupancy sensor ////////////////////////////////////////////////////////
 //
 // github.com/TravisLlado/bed-occupancy. Polled only while an alarm is
@@ -108,16 +116,30 @@ constexpr uint32_t BED_HTTP_TIMEOUT_MS  {1500};
 // clock -- the sensor publishes every second, so an old one means it stalled.
 constexpr int32_t  BED_MAX_READING_AGE  {30 * SECOND};
 
+// No-bed sound (see DEFAULT_NOBED_BEEP above). It starts at once if there's
+// no reading when the alarm goes off, or after NOBED_AFTER_MS without one
+// while ringing, so one dropped poll doesn't switch sounds. The first good
+// reading switches back to `sound`. If the clip isn't built in, `sound`
+// plays with the beep over it.
+constexpr const char* NO_BED_SOUND    {"forest"};
+constexpr uint32_t    NOBED_AFTER_MS  {10000};
+constexpr uint16_t    NOBED_BEEP_HZ   {880};
+constexpr uint16_t    NOBED_BEEP_MS   {150};
+constexpr uint16_t    NOBED_PERIOD_MS {1000};  // one beep per period
+constexpr uint16_t    NOBED_EDGE_MS   {15};    // soft fade in and out
+
 // Audio hardware //////////////////////////////////////////////////////////////
 //
 // I2S amplifier, e.g. a MAX98357A breakout: BCLK, LRC and DIN to the pins
 // below, VIN to 5V. AMP_SD_PIN drives the amp's SD (shutdown) pin so it's off,
 // and silent, between alarms; driving it high selects the left channel, and
 // both channels carry the same signal. Set it to -1 if SD isn't wired.
-constexpr int I2S_BCLK_PIN  {5};
-constexpr int I2S_LRCLK_PIN {6};
-constexpr int I2S_DOUT_PIN  {7};
-constexpr int AMP_SD_PIN    {10};
+// All on the 5V/GND side of the SuperMini; GPIO2 is skipped because it's a
+// strapping pin and the amp could hold it low at power-up.
+constexpr int I2S_BCLK_PIN  {3};
+constexpr int I2S_LRCLK_PIN {4};
+constexpr int I2S_DOUT_PIN  {1};
+constexpr int AMP_SD_PIN    {0};
 
 constexpr uint32_t AUDIO_SAMPLE_RATE {16000};  // Hz
 
@@ -148,6 +170,14 @@ enum LedState : uint8_t {
 };
 
 constexpr uint32_t LED_BLINK_MS {500};
+
+// Button /////////////////////////////////////////////////////////////////////
+
+// The SuperMini's onboard BOOT button (GPIO 9, active low, pulled up on the
+// board). Pressing it while an alarm is going ends the alarm, as `stop` does;
+// it also stops a `test`. Held at power-up it still enters the bootloader.
+constexpr uint8_t  BUTTON_PIN         {9};
+constexpr uint32_t BUTTON_DEBOUNCE_MS {30};
 
 // Network /////////////////////////////////////////////////////////////////////
 
