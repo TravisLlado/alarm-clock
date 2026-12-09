@@ -1041,20 +1041,28 @@ static void pollSerialCommand() {
 // Button
 // ============================================================================
 
-// Act once per press, when it has read pressed for BUTTON_DEBOUNCE_MS
-static void pollButton() {
-  static bool     stable{false};    // debounced: pressed
-  static bool     raw{false};
-  static uint32_t rawSinceMs{0};
+// The press is caught by an interrupt, not by reading the pin from the loop:
+// the loop can be stuck for up to BED_HTTP_TIMEOUT_MS waiting on the bed
+// sensor, and a quick press would come and go unseen in between.
+//
+// A falling edge counts as a press only if the line had been steady for
+// BUTTON_DEBOUNCE_MS before it, so contact bounce on press and on release
+// isn't taken as more presses.
+static volatile bool     g_buttonPressed{false};
+static volatile uint32_t g_buttonEdgeMs{0};
+
+static void IRAM_ATTR onButtonEdge() {
   const uint32_t now{millis()};
-  const bool pressed{digitalRead(BUTTON_PIN) == LOW};
-  if (pressed != raw) {
-    raw = pressed;
-    rawSinceMs = now;
+  if (digitalRead(BUTTON_PIN) == LOW && now - g_buttonEdgeMs >= BUTTON_DEBOUNCE_MS) {
+    g_buttonPressed = true;
   }
-  if (raw == stable || now - rawSinceMs < BUTTON_DEBOUNCE_MS) return;
-  stable = raw;
-  if (!stable) return;  // released
+  g_buttonEdgeMs = now;
+}
+
+// Act on a press caught since the last call
+static void pollButton() {
+  if (!g_buttonPressed) return;
+  g_buttonPressed = false;
 
   if (g_session.state != State::IDLE) {
     endSession("stopped with the button.");
@@ -1101,6 +1109,7 @@ void setup() {
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LED_OFF);
   pinMode(BUTTON_PIN, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), onButtonEdge, CHANGE);
 
   AlarmLog::begin();
   Settings::begin();
