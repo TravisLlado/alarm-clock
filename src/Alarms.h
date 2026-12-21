@@ -17,7 +17,8 @@ namespace Alarms {
   struct Alarm {
     uint8_t hour;     // 0-23 local
     uint8_t minute;   // 0-59
-    uint8_t days;     // day mask (see config.h); ONCE = next occurrence only
+    uint8_t days;     // day mask (see config.h); ONCE = next occurrence only,
+                      // then removed (built-ins: turned off)
     bool    enabled;
     bool    builtin;  // from config.h
   };
@@ -34,13 +35,14 @@ namespace Alarms {
   bool setEnabled(size_t index, bool enabled, String& err);
 
   // Is any enabled alarm due at local time `lt` (= `when`, to the minute)?
-  // Marks each due alarm as fired (ONCE alarms turn themselves off) and
-  // returns the first one's index in `first`. An alarm that fired less than
+  // Marks each due alarm as fired and returns the first one's label, like
+  // "3 (07:00 once)", in `first`. Added ONCE alarms are removed (so later
+  // alarms move up a place) and built-in ONCE alarms turn off. An alarm that fired less than
   // ALARM_REFIRE_GUARD ago is ignored. If `when` is the skipped time (see
   // skipNext), the due alarms are marked fired but it returns false and sets
   // `skipped`, and the skip is used up. `detail` gets one line per alarm set
   // for this hour and minute, saying what was decided for it and why.
-  bool takeDue(const struct tm& lt, time_t when, size_t& first, bool& skipped,
+  bool takeDue(const struct tm& lt, time_t when, String& first, bool& skipped,
                String& detail);
 
   // The next time any enabled alarm will go off after `now`, passing over a

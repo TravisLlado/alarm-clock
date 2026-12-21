@@ -162,7 +162,7 @@ bool setEnabled(size_t index, bool enabled, String& err) {
   return true;
 }
 
-bool takeDue(const struct tm& lt, time_t when, size_t& first, bool& skipped,
+bool takeDue(const struct tm& lt, time_t when, String& first, bool& skipped,
              String& detail) {
   detail = "";
   // A skip whose time has passed without an alarm (turned off since, or the
@@ -173,6 +173,7 @@ bool takeDue(const struct tm& lt, time_t when, size_t& first, bool& skipped,
   }
   bool any{false};
   bool changed{false};
+  bool used[MAX_ALARMS] {};  // added ONCE alarms that fired: remove them
   for (size_t i{0}; i < s_count; i++) {
     Alarm& a{s_alarms[i]};
     if (a.hour != lt.tm_hour || a.minute != lt.tm_min) continue;
@@ -190,16 +191,33 @@ bool takeDue(const struct tm& lt, time_t when, size_t& first, bool& skipped,
                 " min ago, refire guard\n";
       continue;
     }
-    detail += name + (when == s_skipAt ? "due, but skipped\n" : "due\n");
+    detail += name + (when == s_skipAt ? "due, but skipped" : "due");
     s_lastFired[i] = when;
     if (a.days == ONCE) {
-      a.enabled = false;
+      if (a.builtin) {
+        a.enabled = false;
+        detail += ", turned off (built-in once)";
+      } else {
+        used[i] = true;
+        detail += ", removed (once)";
+      }
       changed = true;
     }
-    if (!any) first = i;
+    detail += '\n';
+    if (!any) first = String(i + 1) + " (" + describe(i) + ")";
     any = true;
   }
-  if (changed) save();
+  if (changed) {
+    size_t n{0};
+    for (size_t i{0}; i < s_count; i++) {
+      if (used[i]) continue;
+      s_alarms[n]    = s_alarms[i];
+      s_lastFired[n] = s_lastFired[i];
+      n++;
+    }
+    s_count = n;
+    save();
+  }
   skipped = false;
   if (any && when == s_skipAt) {
     s_skipAt = 0;

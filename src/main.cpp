@@ -540,10 +540,10 @@ static void checkAlarms() {
   for (; t <= nowMin; t += 60) {
     struct tm lt;
     localtime_r(&t, &lt);
-    size_t idx;
+    String label;
     bool   skipped;
     String detail;
-    const bool due{Alarms::takeDue(lt, t, idx, skipped, detail)};
+    const bool due{Alarms::takeDue(lt, t, label, skipped, detail)};
 
     // The minute the debug record is waiting for: note what was decided
     const AlarmLog::Record& rec{AlarmLog::current()};
@@ -559,10 +559,7 @@ static void checkAlarms() {
     }
 
     if (due) {
-      char why[48];
-      snprintf(why, sizeof(why), "Alarm %u (%s)", (unsigned)(idx + 1),
-               Alarms::describe(idx).c_str());
-      startSession(why, ours);
+      startSession(("Alarm " + label).c_str(), ours);
     } else if (skipped) {
       out("Alarm skipped, as asked. Back to the usual schedule.\n");
       if (ours) AlarmLog::finish("SKIPPED (skip command)");

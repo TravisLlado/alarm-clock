@@ -18,6 +18,8 @@ constexpr int GAIN_SMOOTH_SHIFT {8};
 
 constexpr int32_t FULL_SCALE {32767};
 constexpr uint32_t EDGE_SAMPLES {AUDIO_SAMPLE_RATE * BEEP_EDGE_MS / 1000};
+constexpr uint32_t FADE_SAMPLES {AUDIO_SAMPLE_RATE * AUDIO_FADE_OUT_MS / 1000};
+static_assert(FADE_SAMPLES > 0, "check AUDIO_FADE_OUT_MS");
 
 // The once-a-second beep (Pattern::tickLevel)
 constexpr uint32_t TICK_PERIOD {AUDIO_SAMPLE_RATE * NOBED_PERIOD_MS / 1000};
@@ -113,6 +115,9 @@ void audioTask(void*) {
   uint32_t tickPhase {0};
   int32_t  gain {0};
   bool     running {false};
+  bool     fading {false};    // stop() called: fading out from fadeFrom
+  int32_t  fadeFrom {0};
+  uint32_t fadeLeft {0};      // samples left in the fade
 
   for (;;) {
     if (!running) {
@@ -129,6 +134,7 @@ void audioTask(void*) {
       tickPos = 0;
       tickPhase = 0;
       gain = 0;
+      fading = false;
     }
 
     portENTER_CRITICAL(&s_mux);
@@ -142,9 +148,27 @@ void audioTask(void*) {
     }
     portEXIT_CRITICAL(&s_mux);
 
-    const int32_t target{s_run ? s_targetGain : 0};
+    // stop() starts a fade from wherever the gain is now; play() during the
+    // fade cancels it, and the gain smooths back up to the target
+    const bool run{s_run};
+    if (!run && !fading) {
+      fading = true;
+      fadeFrom = gain;
+      fadeLeft = FADE_SAMPLES;
+    } else if (run) {
+      fading = false;
+    }
+
+    const int32_t target{s_targetGain};
     for (size_t i{0}; i < AUDIO_CHUNK_FRAMES; i++) {
-      gain += (target - gain) >> GAIN_SMOOTH_SHIFT;
+      if (fading) {
+        // Linear on the perceptual scale, so amplitude follows its square
+        if (fadeLeft > 0) fadeLeft--;
+        const int32_t f{(int32_t)(((uint64_t)fadeLeft << 15) / FADE_SAMPLES)};  // Q15
+        gain = (((fadeFrom * f) >> 15) * f) >> 15;
+      } else {
+        gain += (target - gain) >> GAIN_SMOOTH_SHIFT;
+      }
       int32_t v{0};
       if (timing.clip) {
         v = (timing.clip[pos] * gain) >> 15;
@@ -171,7 +195,7 @@ void audioTask(void*) {
     i2s_write(I2S_PORT, buf, sizeof(buf), &written, portMAX_DELAY);
 
     // Faded all the way out: shut down until the next play()
-    if (!s_run && gain == 0) {
+    if (fading && gain == 0 && !s_run) {
       ampEnable(false);
       i2s_zero_dma_buffer(I2S_PORT);
       i2s_stop(I2S_PORT);

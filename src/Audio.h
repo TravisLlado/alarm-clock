@@ -48,10 +48,11 @@ namespace Audio {
   // of it). Changes are smoothed over a few ms, so ramps don't click.
   void setVolume(float percent);
 
-  // Fade out and shut the amp down
+  // Fade out over AUDIO_FADE_OUT_MS, then shut the amp down. A play() during
+  // the fade brings the sound back up.
   void stop();
 
-  // True from play() until stop()
+  // True from play() until stop() (false during the fade-out)
   bool playing();
 
 }  // namespace Audio

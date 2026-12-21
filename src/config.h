@@ -14,7 +14,7 @@ constexpr int32_t HOUR{60 * MINUTE};
 
 // Day masks, one bit per day of the week (bit 0 = Sunday, matching tm_wday).
 // Combine with |, e.g. MON | WED | FRI. ONCE fires at the next occurrence of
-// its time and then turns itself off.
+// its time; a built-in one then turns itself off (added ones are removed).
 constexpr uint8_t SUN {1U << 0};
 constexpr uint8_t MON {1U << 1};
 constexpr uint8_t TUE {1U << 2};
@@ -149,6 +149,11 @@ constexpr float AUDIO_HEADROOM {0.9F};
 
 // Fade at the start and end of each beep, so beeps don't click
 constexpr uint32_t BEEP_EDGE_MS {4};
+
+// When the alarm stops (getting up, the button, `stop`, a test ending), the
+// sound fades out over this long instead of cutting off. The fade is linear
+// on the perceptual volume scale, like the ramp up.
+constexpr uint32_t AUDIO_FADE_OUT_MS {5000};
 
 // Audio task: buffer sizes and priority (above the Arduino loop task's 1, so
 // sound never stutters while the loop is waiting on the network)

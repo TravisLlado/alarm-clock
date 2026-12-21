@@ -36,7 +36,7 @@ The beep is an 880 Hz sine, 150 ms long with soft edges. `nobed_beep` sets its l
 
 ### The button
 
-Pressing the SuperMini's onboard BOOT button ends the alarm, the same as `stop`. That works while it's ringing or while it's waiting to see if you get back in bed, and it also stops a `test`. It does nothing when nothing is going. Holding it while plugging in still puts the board into the bootloader.
+Pressing the SuperMini's onboard BOOT button ends the alarm, the same as `stop`. Whenever the alarm goes quiet (the button, `stop`, getting up, or the end of a `test`), the sound fades out over 5 seconds instead of cutting off. That works while it's ringing or while it's waiting to see if you get back in bed, and it also stops a `test`. It does nothing when nothing is going. Holding it while plugging in still puts the board into the bootloader.
 
 Volume is 0–100 on a perceptual scale. Amplitude follows the square of the volume, so 50 is about a quarter of full amplitude (−12 dB), and the ramp sounds more even than a linear one.
 
@@ -64,7 +64,7 @@ Open **http://alarmclock.local/** (or the IP printed at boot) for the [WebConsol
 | `test nobed [volume] [seconds]` | Same, with the sound used when the bed sensor is down |
 | `stop` | Stop the alarm or the test (so does the button) |
 
-A `once` alarm fires at the next occurrence of its time and then turns itself off. Skipping a `once` alarm uses it up the same way.
+A `once` alarm fires at the next occurrence of its time and then removes itself from the list, so the alarms after it move up a number. Skipping a `once` alarm uses it up the same way. A `once` alarm that's turned off stays in the list until it's turned back on and fires. A built-in `once` alarm (from `config.h`) can't be removed, so it turns itself off instead.
 
 `skip` remembers the time of the next alarm, so adding an earlier alarm afterward doesn't move the skip. Only one alarm can be skipped at a time. It's saved to flash, so a reboot doesn't undo it. `status` and `alarms` show what's skipped, and the next alarm shown is the one after it. It stays in the list so you can turn it back on.
 
