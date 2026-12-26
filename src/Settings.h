@@ -3,7 +3,7 @@
 // Settings - the adjustable alarm parameters (volume profile, sound, bed
 // behavior). Defaults come from config.h; `set` from the console changes a
 // value and saves it to flash (NVS), where it overrides the default until
-// restoreDefaults().
+// restoreDefaults(), or until firmware with different defaults is flashed.
 //
 // Loop task only.
 
@@ -31,8 +31,10 @@ namespace Settings {
     COUNT
   };
 
-  // Load saved values from flash (defaults for anything not saved)
-  void begin();
+  // Load saved values from flash (defaults for anything not saved). If they
+  // were saved under different defaults than this firmware's, they're
+  // cleared, every setting starts at its default, and this returns true.
+  bool begin();
 
   int32_t get(Id id);
 

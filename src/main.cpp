@@ -39,6 +39,7 @@
 #include "Settings.h"
 #include "Sounds.h"
 #include "WebInfo.h"
+#include "generated/version.h"
 
 // HTTP server on configured port (URL: http://<MDNS_HOSTNAME>.local/)
 AsyncWebServer server(SERVER_PORT);
@@ -1101,7 +1102,7 @@ static void lookupTimezone() {
 
 void setup() {
   Serial.begin(SERIAL_BAUD_RATE);
-  Serial.println("\r\n\r\nAlarm Clock");
+  Serial.println("\r\n\r\nAlarm Clock, build " GIT_VERSION);
 
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LED_OFF);
@@ -1109,7 +1110,11 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(BUTTON_PIN), onButtonEdge, CHANGE);
 
   AlarmLog::begin();
-  Settings::begin();
+  const bool settingsReset{Settings::begin()};
+  if (settingsReset) {
+    Serial.println("Defaults changed: settings reset");
+    AlarmLog::add("Boot: defaults changed, settings reset");
+  }
   Alarms::begin();
   Audio::begin();
 
@@ -1163,6 +1168,10 @@ void setup() {
   out("Clock set: %s, timezone %s\n", formatWhen(now).c_str(), g_tzName.c_str());
   out("Console: http://%s.local/  (http://%s/)\n", MDNS_HOSTNAME,
       WiFi.localIP().toString().c_str());
+  out("Build: %s\n", GIT_VERSION);
+  if (settingsReset) {
+    out("This firmware's default settings differ from the saved ones' -- all settings reset to defaults.\n");
+  }
   printAlarms();
   out("Type 'help' for commands.\n");
 }

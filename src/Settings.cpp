@@ -46,13 +46,43 @@ static_assert(sizeof(DEFS) / sizeof(DEFS[0]) == Settings::COUNT,
 int32_t     s_values[Settings::COUNT];
 Preferences s_prefs;
 
-// NVS key the sound was saved under before clips existed (0 sine, 1 square)
-constexpr const char* OLD_WAVE_KEY {"wave"};
+// NVS key for the hash of the defaults the saved values were set under
+constexpr const char* DEFAULTS_HASH_KEY {"def_hash"};
 
 int32_t defaultValue(size_t i) {
   if (DEFS[i].kind != Kind::SOUND) return DEFS[i].def;
   uint8_t s;
   return Sounds::find(DEFAULT_SOUND, s) ? s : Sounds::SINE;
+}
+
+// Hash of every setting's name, kind, unit and default. Saved with the
+// settings; if it differs at boot, the saved values belong to firmware with
+// other defaults and are discarded. A change in what a setting means isn't
+// seen here unless its name, unit or default changes too: rename the setting.
+uint32_t defaultsHash() {
+  uint32_t h{2166136261U};  // FNV-1a
+  auto mix = [&h](uint8_t b) { h = (h ^ b) * 16777619U; };
+  auto mixText = [&mix](const char* s) {
+    do mix((uint8_t)*s); while (*s++);  // the '\0' too, to separate fields
+  };
+  for (const Def& d : DEFS) {
+    mixText(d.name);
+    mix((uint8_t)d.kind);
+    mixText(d.unit);
+    if (d.kind == Kind::SOUND) {
+      mixText(DEFAULT_SOUND);
+    } else {
+      for (int shift{0}; shift < 32; shift += 8) mix((uint8_t)((uint32_t)d.def >> shift));
+    }
+  }
+  return h;
+}
+
+// Clear the saved values and mark flash as belonging to the current defaults.
+// s_prefs must be open for writing.
+void clearSaved() {
+  s_prefs.clear();
+  s_prefs.putUInt(DEFAULTS_HASH_KEY, defaultsHash());
 }
 
 int32_t loadValue(size_t i) {
@@ -61,9 +91,6 @@ int32_t loadValue(size_t i) {
     uint8_t s;
     if (s_prefs.isKey(d.name)) {
       return Sounds::find(s_prefs.getString(d.name).c_str(), s) ? s : defaultValue(i);
-    }
-    if (s_prefs.isKey(OLD_WAVE_KEY)) {
-      return s_prefs.getInt(OLD_WAVE_KEY) == 1 ? Sounds::SQUARE : Sounds::SINE;
     }
     return defaultValue(i);
   }
@@ -94,10 +121,15 @@ bool parseValue(const Def& d, const char* text, int32_t& out) {
 
 namespace Settings {
 
-void begin() {
-  s_prefs.begin(SETTINGS_NAMESPACE, true);
+bool begin() {
+  s_prefs.begin(SETTINGS_NAMESPACE, false);
+  // A missing hash counts as different: saved by firmware from before it
+  const bool reset{!s_prefs.isKey(DEFAULTS_HASH_KEY) ||
+                   s_prefs.getUInt(DEFAULTS_HASH_KEY) != defaultsHash()};
+  if (reset) clearSaved();
   for (size_t i{0}; i < COUNT; i++) s_values[i] = loadValue(i);
   s_prefs.end();
+  return reset;
 }
 
 int32_t get(Id id) { return s_values[id]; }
@@ -132,7 +164,6 @@ bool set(const char* name, const char* value, String& err) {
     s_prefs.begin(SETTINGS_NAMESPACE, false);
     if (d.kind == Kind::SOUND) {
       s_prefs.putString(d.name, Sounds::name((uint8_t)v));
-      s_prefs.remove(OLD_WAVE_KEY);
     } else {
       s_prefs.putInt(d.name, v);
     }
@@ -146,7 +177,7 @@ bool set(const char* name, const char* value, String& err) {
 void restoreDefaults() {
   for (size_t i{0}; i < COUNT; i++) s_values[i] = defaultValue(i);
   s_prefs.begin(SETTINGS_NAMESPACE, false);
-  s_prefs.clear();
+  clearSaved();
   s_prefs.end();
 }
 

@@ -140,9 +140,13 @@ constexpr AlarmDef BUILTIN_ALARMS[] = {
 };
 ```
 
-Days combine with `|`, e.g. `MON | WED | FRI`. Built-ins can be turned off and on from the console but not removed. Alarms added from the console are stored separately, up to `MAX_USER_ALARMS` (10). Everything is saved to flash (NVS) and survives reboots and reflashing. If you edit `BUILTIN_ALARMS`, every built-in starts out on again after flashing.
+Days combine with `|`, e.g. `MON | WED | FRI`. Built-ins can be turned off and on from the console but not removed. Alarms added from the console are stored separately, up to `MAX_USER_ALARMS` (10). Alarms are saved to flash (NVS) and survive reboots and reflashing. If you edit `BUILTIN_ALARMS`, every built-in starts out on again after flashing.
 
-The defaults for every setting are in `src/config.h` too. A value set from the console overrides its default until you run `defaults`.
+The defaults for every setting are in `src/config.h` too. A value set from the console overrides its default until you run `defaults`, or flash firmware whose defaults are different.
+
+A hash of the defaults (each setting's name, unit and default value) is saved with the settings. If it doesn't match the firmware's at boot, **every** setting goes back to its default, and the console and `debug` say so. That way a changed default always takes effect. Flashing firmware with the same defaults keeps your settings. Alarms and the debug record are never reset by this. If you change what a setting means without changing its name, unit or default, rename it so the hash changes.
+
+The build's git commit is printed at boot (`-dirty` if there were uncommitted changes). It only identifies the build and doesn't affect settings.
 
 ## Clock
 
@@ -159,4 +163,4 @@ pio run -t upload
 pio device monitor
 ```
 
-The partition table is `huge_app.csv`: one 3 MB app slot and no OTA. NVS sits at the same offset as in the default table, so settings and alarms survive the switch. An earlier saved `wave` setting carries over to `sound`.
+The partition table is `huge_app.csv`: one 3 MB app slot and no OTA. NVS sits at the same offset as in the default table, so alarms survive the switch.
