@@ -26,7 +26,7 @@ The onboard LED (GPIO8) stays on while the alarm rings and blinks while it waits
 
 Two people in bed, one gets up: the count goes 2 → 1 and the alarm goes quiet. If the other person then rolls onto the empty side, the count stays 1, so the alarm stays quiet. During a roll both sides can read occupied for a second or two. That's why `back_confirm` is longer than `up_confirm`.
 
-If a second person gets into bed while it's ringing, and stays for `back_confirm`, the count it waits for goes up to 2. After `max_ring` minutes of ringing in total (30), it gives up. That covers a dead sensor or an empty house.
+If a second person gets into bed while it's ringing, and stays for `back_confirm`, the count it waits for goes up to 2. After `max_ring` minutes of ringing in total (8), it gives up. That covers a dead sensor or an empty house.
 
 ### When the bed sensor is down
 
@@ -86,7 +86,7 @@ A status line prints every minute while idle and every 5 s while an alarm is goi
 | `away` | 900 s | After getting up, it rings again if you're back in bed within this |
 | `up_confirm` | 1 s | Fewer in bed for this long counts as getting up |
 | `back_confirm` | 15 s | Back in bed for this long and it rings again |
-| `max_ring` | 30 min | Give up after this much ringing in total (0 = never) |
+| `max_ring` | 8 min | Give up after this much ringing in total (0 = never) |
 | `skip_empty` | on | If the bed is empty at alarm time, wait up to `away` for someone to get in before ringing |
 | `nobed_beep` | 20 % | Level of the once-a-second beep in the [no-bed sound](#when-the-bed-sensor-is-down) |
 

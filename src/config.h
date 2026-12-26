@@ -93,7 +93,7 @@ constexpr int32_t DEFAULT_PAUSE_MS {500};        // [pause]
 constexpr int32_t DEFAULT_AWAY_S         {15 * MINUTE};  // s [away]
 constexpr int32_t DEFAULT_UP_CONFIRM_S   {1};            // s [up_confirm]
 constexpr int32_t DEFAULT_BACK_CONFIRM_S {15};           // s [back_confirm]
-constexpr int32_t DEFAULT_MAX_RING_MIN   {30};           // min [max_ring]
+constexpr int32_t DEFAULT_MAX_RING_MIN   {8};            // min [max_ring]
 constexpr int32_t DEFAULT_SKIP_EMPTY     {1};            // on/off [skip_empty]
 
 // Bed sensor down. While the alarm rings with no bed reading, getting up
